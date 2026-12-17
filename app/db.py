@@ -70,6 +70,26 @@ CREATE TABLE IF NOT EXISTS comment_state (
     handled    INTEGER NOT NULL DEFAULT 0
 );
 
+-- insights for young posts captured over time, so posts can be compared at the same age
+CREATE TABLE IF NOT EXISTS media_snapshots (
+    media_id    TEXT NOT NULL,
+    captured_at TEXT NOT NULL,          -- ISO UTC
+    age_hours   REAL NOT NULL,          -- hours since the post went live
+    reach       INTEGER,
+    views       INTEGER,
+    likes       INTEGER,
+    comments    INTEGER,
+    shares      INTEGER,
+    saved       INTEGER,
+    PRIMARY KEY (media_id, captured_at)
+);
+
+-- posts left out of rankings (e.g. pinned posts, whose totals keep growing from profile visits)
+CREATE TABLE IF NOT EXISTS media_flags (
+    media_id TEXT PRIMARY KEY,
+    excluded INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS scheduled_posts (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     kind         TEXT NOT NULL CHECK (kind IN ('IMAGE', 'CAROUSEL', 'REELS', 'STORIES')),

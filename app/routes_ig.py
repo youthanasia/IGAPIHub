@@ -121,6 +121,12 @@ async def media(limit: int = 50, refresh: bool = False):
         raise _wrap(exc)
 
 
+@router.post("/api/ig/media/{mid}/exclude")
+def exclude_media(mid: str, excluded: bool = True):
+    services.set_excluded(mid, excluded)
+    return {"ok": True}
+
+
 # ------------------------------------------------------------ #987 comments
 
 class ReplyIn(BaseModel):

@@ -111,3 +111,5 @@ textarea { font: inherit; padding: 7px 10px; border: 1px solid var(--border); bo
 .pill { font-size: 11px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--border); }
 .pill.published { color: var(--good); } .pill.failed { color: var(--bad); } .pill.scheduled { color: var(--warn); }
 #st-status { margin-bottom: 14px; }
+
+tr.excluded td { opacity: .45; }

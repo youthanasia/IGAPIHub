@@ -199,6 +199,8 @@ async def content_ranking(limit: int = 50, refresh: bool = False) -> dict:
         stale_before = (_utcnow() - timedelta(hours=CACHE_HOURS)).strftime("%Y-%m-%d %H:%M:%S")
         out, all_errors = [], {}
         denied = False
+        excluded = excluded_media()
+        reach_at = reach_at_ages([m["id"] for m in media])
         for m in media:
             cached = cache.get(m["id"])
             if cached and not refresh and cached[1] > stale_before and cached[0].get("insights"):
@@ -227,12 +229,82 @@ async def content_ranking(limit: int = 50, refresh: bool = False) -> dict:
             out.append({
                 **m,
                 "insights": insights,
+                "excluded": m["id"] in excluded,
+                "reach_at": reach_at.get(m["id"], {}),
                 "engagement_rate": round(100 * interactions / reach, 1) if reach else None,
                 # Follows per 1,000 accounts reached: compares posts of different sizes.
                 "follows_per_1k": round(1000 * insights["follows"] / reach, 2)
                     if reach and insights.get("follows") is not None else None,
             })
     return {"media": out, "errors": all_errors}
+
+
+# ---------------------------------------------------------------- same-age comparison
+
+SNAPSHOT_MAX_AGE_HOURS = 8 * 24     # track posts for their first 8 days
+SNAPSHOT_EVERY_HOURS = 3
+AGES = {"24h": 24, "3d": 72, "7d": 168}
+AGE_TOLERANCE_HOURS = 12            # accept a snapshot up to this long after the target age
+
+
+def _posted_at(m: dict) -> datetime:
+    return datetime.fromisoformat(m["timestamp"].replace("+0000", "+00:00"))
+
+
+async def capture_media_snapshots() -> int:
+    """Record insights for posts younger than 8 days. Called every few hours by the scheduler."""
+    now = _utcnow()
+    saved = 0
+    async with IG() as ig:
+        media = await ig.paged(f"{ig.user_id}/media", 25, fields=MEDIA_FIELDS)
+        for m in media:
+            age = (now - _posted_at(m)).total_seconds() / 3600
+            if age > SNAPSHOT_MAX_AGE_HOURS:
+                continue
+            try:
+                ins, _ = await _media_insights(ig, m)
+            except InsightsDenied:
+                return saved
+            with connect() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO media_snapshots (media_id, captured_at, age_hours, reach, views, likes, "
+                    "comments, shares, saved) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (m["id"], now.isoformat(timespec="seconds"), round(age, 2), ins.get("reach"), ins.get("views"),
+                     ins.get("likes", m.get("like_count")), ins.get("comments", m.get("comments_count")),
+                     ins.get("shares"), ins.get("saved")))
+            saved += 1
+    return saved
+
+
+def reach_at_ages(media_ids: list[str]) -> dict[str, dict[str, int | None]]:
+    """For each post, reach at 24h / 3d / 7d: the first snapshot at or after that age (within tolerance)."""
+    if not media_ids:
+        return {}
+    with connect() as conn:
+        rows = conn.execute(
+            f"SELECT media_id, age_hours, reach FROM media_snapshots WHERE media_id IN "
+            f"({','.join('?' for _ in media_ids)}) AND reach IS NOT NULL ORDER BY age_hours", media_ids).fetchall()
+    by_media: dict[str, list] = {}
+    for r in rows:
+        by_media.setdefault(r["media_id"], []).append((r["age_hours"], r["reach"]))
+    out = {}
+    for mid, snaps in by_media.items():
+        out[mid] = {}
+        for label, hours in AGES.items():
+            hit = next((reach for age, reach in snaps if hours <= age <= hours + AGE_TOLERANCE_HOURS), None)
+            out[mid][label] = hit
+    return out
+
+
+def excluded_media() -> set[str]:
+    with connect() as conn:
+        return {r["media_id"] for r in conn.execute("SELECT media_id FROM media_flags WHERE excluded = 1")}
+
+
+def set_excluded(media_id: str, excluded: bool) -> None:
+    with connect() as conn:
+        conn.execute("INSERT INTO media_flags (media_id, excluded) VALUES (?, ?) "
+                     "ON CONFLICT(media_id) DO UPDATE SET excluded = excluded.excluded", (media_id, int(excluded)))
 
 
 # ================================================================ #987 comments
@@ -423,6 +495,13 @@ async def scheduler_loop(interval: int = 30) -> None:
                         log.warning("daily sync failed: %s", exc)
                         set_settings(last_account_sync_errors=json.dumps({"sync": str(exc)}))
                 await process_scheduled_posts()
+                last = get_setting("last_media_snapshot")
+                if not last or now - datetime.fromisoformat(last) >= timedelta(hours=SNAPSHOT_EVERY_HOURS):
+                    set_settings(last_media_snapshot=now.isoformat(timespec="seconds"))
+                    try:
+                        await capture_media_snapshots()
+                    except IGError as exc:
+                        log.warning("media snapshot failed: %s", exc)
         except NotConnected:
             pass
         except Exception:  # keep the loop alive whatever happens

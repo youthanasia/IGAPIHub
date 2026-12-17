@@ -120,6 +120,7 @@ async function loadContent(refresh = false) {
 }
 
 function metric(m, key) {
+  if (key.startsWith("reach_") && key !== "reach") return m.reach_at?.[key.slice(6)] ?? null;
   if (key === "engagement_rate" || key === "follows_per_1k") return m[key];
   if (key === "timestamp") return m.timestamp;
   return m.insights?.[key];
@@ -127,8 +128,10 @@ function metric(m, key) {
 
 function renderContent() {
   const type = $("#ct-type").value, sort = $("#ct-sort").value;
-  const rows = media.filter((m) => !type || m.media_product_type === type);
+  const showExcluded = $("#ct-show-excluded").checked;
+  const rows = media.filter((m) => (!type || m.media_product_type === type) && (showExcluded || !m.excluded));
   rows.sort((a, b) => {
+    if (a.excluded !== b.excluded) return a.excluded ? 1 : -1;  // left-out posts go last
     const va = metric(a, sort), vb = metric(b, sort);
     if (va == null && vb == null) return 0;
     if (va == null) return 1;
@@ -136,18 +139,31 @@ function renderContent() {
     return va < vb ? 1 : va > vb ? -1 : 0;
   });
   const i = (m, k) => n(m.insights?.[k]);
-  $("#ct-table tbody").innerHTML = rows.map((m) => `<tr>
+  const at = (m, k) => n(m.reach_at?.[k]);
+  $("#ct-table tbody").innerHTML = rows.map((m) => `<tr class="${m.excluded ? "excluded" : ""}">
+    <td><input type="checkbox" data-rank="${esc(m.id)}" ${m.excluded ? "" : "checked"} title="Include in ranking"></td>
     <td><a href="${esc(m.permalink)}" target="_blank" rel="noopener"><img class="thumb" loading="lazy" src="${esc(m.thumbnail_url || m.media_url || "")}" alt=""></a></td>
     <td><div class="caption" title="${esc(m.caption)}">${esc(m.caption || "(no caption)")}</div>
       <div class="hint">${m.media_product_type === "REELS" ? "Reel" : m.media_type === "CAROUSEL_ALBUM" ? "Carousel" : "Post"} · ${fmtDate(m.timestamp.replace("+0000", "Z"))}</div></td>
+    <td class="num">${at(m, "24h")}</td><td class="num">${at(m, "3d")}</td><td class="num">${at(m, "7d")}</td>
     <td class="num">${i(m, "reach")}</td><td class="num">${i(m, "views")}</td><td class="num">${i(m, "likes")}</td>
     <td class="num">${i(m, "comments")}</td><td class="num">${i(m, "shares")}</td><td class="num">${i(m, "saved")}</td>
     <td class="num">${i(m, "follows")}</td>
     <td class="num">${m.engagement_rate == null ? "—" : m.engagement_rate + "%"}</td>
     <td class="num">${m.insights?.ig_reels_avg_watch_time == null ? "—" : (m.insights.ig_reels_avg_watch_time / 1000).toFixed(1) + "s"}</td>
-  </tr>`).join("") || `<tr><td colspan="11" class="hint">No posts found.</td></tr>`;
+  </tr>`).join("") || `<tr><td colspan="15" class="hint">No posts found.</td></tr>`;
 }
 $("#ct-type").addEventListener("change", renderContent);
+$("#ct-show-excluded").addEventListener("change", renderContent);
+$("#ct-table").addEventListener("change", async (e) => {
+  const id = e.target.dataset.rank;
+  if (!id) return;
+  const m = media.find((x) => x.id === id);
+  m.excluded = !e.target.checked;
+  try { await api(`/api/ig/media/${encodeURIComponent(id)}/exclude?excluded=${m.excluded}`, { method: "POST" }); }
+  catch (err) { alert(err.message); m.excluded = !m.excluded; }
+  renderContent();
+});
 $("#ct-sort").addEventListener("change", renderContent);
 $("#ct-refresh").addEventListener("click", () => loadContent(true));
 
