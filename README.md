@@ -5,22 +5,15 @@ Instagram API plus Instagram's own data exports.
 
 ## Run it
 
-First time on a machine:
-
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -r requirements.txt
-copy .env.example .env    # then fill it in, see docs/META_SETUP.md
-```
-
-Then:
-
-```powershell
+git clone https://github.com/youthanasia/IGAPIHub.git
+cd IGAPIHub
 .\run.ps1
 ```
 
-and open http://localhost:8000. Connect your account under **Settings** (steps in
-[docs/META_SETUP.md](docs/META_SETUP.md)).
+The first run sets everything up and opens http://localhost:8000. After that, just `.\run.ps1`
+(and `git pull` first to get updates). Connect your account under **Settings**; steps in
+[docs/META_SETUP.md](docs/META_SETUP.md).
 
 ## Tabs
 
