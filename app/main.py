@@ -182,6 +182,97 @@ def changes(older: int | None = None, newer: int | None = None):
     return result
 
 
+@app.get("/api/analysis")
+def analysis(snapshot: int | None = None):
+    """Outreach analysis from the follow dates in an export (latest by default)."""
+    import statistics
+    from datetime import timedelta
+
+    with connect() as conn:
+        snaps = conn.execute("SELECT id, taken_at FROM snapshots ORDER BY taken_at DESC, id DESC").fetchall()
+        if not snaps:
+            return {"available": False}
+        sid = snapshot or snaps[0]["id"]
+
+        def members(snapshot_id, kind):
+            return {r["username"]: r["since"] for r in conn.execute(
+                "SELECT username, since FROM snapshot_members WHERE snapshot_id = ? AND kind = ?", (snapshot_id, kind))}
+
+        F, G = members(sid, "follower"), members(sid, "following")
+        older = next((s_["id"] for s_ in snaps if s_["id"] != sid and s_["taken_at"] < next(
+            x["taken_at"] for x in snaps if x["id"] == sid)), None)
+        F_old = members(older, "follower") if older else None
+        G_old = members(older, "following") if older else None
+
+    dated = sum(1 for t in F.values() if t) + sum(1 for t in G.values() if t)
+    if not dated:
+        return {"available": False, "reason": "This export has no follow dates. Upload a newer export."}
+
+    now = datetime.now(timezone.utc).timestamp()
+    you_first, they_first, fans = [], [], []
+    for u, ft in F.items():
+        gt = G.get(u)
+        if gt is None:
+            fans.append({"username": u, "since": ft})
+        elif gt and ft and gt < ft:
+            you_first.append((u, (ft - gt) / 3600))
+        else:
+            they_first.append(u)
+    hours = [h for _, h in you_first]
+
+    def week_start(ts):
+        d = datetime.fromtimestamp(ts, timezone.utc).date()
+        return (d - timedelta(days=d.weekday())).isoformat()
+
+    cohorts: dict[str, list[int]] = {}
+    no_follow_back = []
+    for u, gt in G.items():
+        if not gt:
+            continue
+        ft = F.get(u)
+        if ft is not None and ft and ft < gt:
+            continue  # they followed first: not outreach
+        c = cohorts.setdefault(week_start(gt), [0, 0])
+        c[0] += 1
+        if ft is not None:
+            c[1] += 1
+        else:
+            no_follow_back.append({"username": u, "since": gt, "hours": round((now - gt) / 3600, 1)})
+    new_per_week: dict[str, int] = {}
+    for t in F.values():
+        if t:
+            new_per_week[week_start(t)] = new_per_week.get(week_start(t), 0) + 1
+
+    retention = None
+    if F_old is not None:
+        def kept(group):
+            group = [u for u in group if u in F_old]
+            return {"was": len(group), "still": sum(1 for u in group if u in F)}
+        old_you_first = [u for u, ft in F_old.items() if G_old.get(u) and ft and G_old[u] < ft]
+        old_they_first = [u for u, ft in F_old.items() if G_old.get(u) and ft and G_old[u] >= ft]
+        old_fans = [u for u in F_old if u not in G_old]
+        retention = {"you_followed_first": kept(old_you_first), "they_followed_first": kept(old_they_first),
+                     "you_dont_follow": kept(old_fans)}
+
+    return {
+        "available": True,
+        "snapshot": sid,
+        "counts": {"followers": len(F), "following": len(G), "you_followed_first": len(you_first),
+                   "they_followed_first": len(they_first), "fans": len(fans)},
+        "follow_back_hours": {
+            "median": round(statistics.median(hours), 1) if hours else None,
+            "within_24h": round(100 * sum(h <= 24 for h in hours) / len(hours)) if hours else None,
+            "within_72h": round(100 * sum(h <= 72 for h in hours) / len(hours)) if hours else None,
+        },
+        "weeks": [{"day": w, "followed": c[0], "followed_back": c[1], "rate": round(100 * c[1] / c[0])}
+                  for w, c in sorted(cohorts.items())],
+        "new_followers_per_week": [{"day": w, "new_followers": n} for w, n in sorted(new_per_week.items())],
+        "fans": sorted(fans, key=lambda r: r["since"] or 0, reverse=True),
+        "no_follow_back_48h": sorted([r for r in no_follow_back if r["hours"] >= 48], key=lambda r: r["since"]),
+        "retention": retention,
+    }
+
+
 # ---------------------------------------------------------------- outreach
 
 STATUSES = {"pending", "followed_back", "no_response", "unfollowed"}

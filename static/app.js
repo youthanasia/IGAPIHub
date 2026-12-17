@@ -69,10 +69,9 @@ async function loadChanges() {
   } else {
     html += `<div class="list"><h3>Unfollowed / new</h3><p class="empty">Upload a second export later to see who unfollowed and who's new.</p></div>`;
   }
-  html += listBox("Follow you, you don't follow back", c.fans);
   $("#changes").innerHTML = html;
   nfb = c.not_following_back || [];
-  await loadLookups();
+  await Promise.all([loadLookups(), loadAnalysis()]);
 }
 
 // ------------------------------------------- not following back (+ follower counts)
@@ -94,8 +93,8 @@ function renderNfb() {
   const filter = $("#nfb-filter").value, sort = $("#nfb-sort").value;
   const rows = nfb.map((r) => ({ ...r, ...(lookups[r.username] || {}), username: r.username })).filter((r) =>
     filter === "big" ? (r.followers || 0) >= 10000
-    : filter === "old" ? r.since && now - r.since >= 7 * DAY
-    : filter === "recent" ? r.since && now - r.since < 7 * DAY : true);
+    : filter === "old" ? r.since && now - r.since >= 2 * DAY
+    : filter === "recent" ? r.since && now - r.since < 2 * DAY : true);
   rows.sort((a, b) => sort === "followers" ? (b.followers ?? -1) - (a.followers ?? -1)
     : sort === "oldest" ? (a.since || Infinity) - (b.since || Infinity) : (b.since || 0) - (a.since || 0));
   const looked = nfb.filter((r) => lookups[r.username]).length;
@@ -235,3 +234,79 @@ $("#outreach-form").addEventListener("submit", async (e) => {
 
 loadSnapshots();
 loadOutreach();
+
+
+// ------------------------------------------------ outreach analysis + true fans
+let fans = [];
+
+async function lookupMissing(usernames, msgEl, onProgress) {
+  const todo = usernames.filter((u) => !lookups[u] || lookups[u].status === "error");
+  if (!todo.length) { msgEl.className = "msg ok"; msgEl.textContent = "All accounts already looked up (refreshed weekly)."; return; }
+  for (let i = 0; i < todo.length; i += 25) {
+    msgEl.className = "msg"; msgEl.textContent = `Looking up ${Math.min(i + 25, todo.length)} of ${todo.length}…`;
+    Object.assign(lookups, await api("/api/ig/lookup", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ usernames: todo.slice(i, i + 25) }),
+    }));
+    onProgress();
+  }
+  msgEl.className = "msg ok"; msgEl.textContent = "Done.";
+}
+
+async function loadAnalysis() {
+  const a = await api("/api/analysis");
+  if (!a.available) {
+    $("#an-stats").innerHTML = "";
+    $("#an-note").textContent = a.reason || "Upload an export to see this.";
+    fans = []; renderFans();
+    return;
+  }
+  $("#an-note").textContent = "";
+  const c = a.counts, fb = a.follow_back_hours;
+  $("#an-stats").innerHTML =
+    stat("Followed you first", c.they_followed_first + c.fans, `${Math.round(100 * (c.they_followed_first + c.fans) / c.followers)}% of followers`) +
+    stat("Followed back after you", c.you_followed_first, `${Math.round(100 * c.you_followed_first / c.followers)}% of followers`) +
+    stat("Time to follow back", fb.median == null ? "—" : fb.median < 1 ? `${Math.round(fb.median * 60)} min` : `${fb.median} h`,
+         fb.within_24h == null ? "" : `median · ${fb.within_24h}% within 24h`) +
+    stat("Won't follow back", a.no_follow_back_48h.length, "followed 2+ days ago, no follow back") +
+    stat("True fans", c.fans, "follow you, you don't follow");
+  const w = a.weeks.filter((x) => x.followed >= 5);
+  const last = w[w.length - 1], best = w.reduce((m, x) => (x.rate > (m?.rate ?? -1) ? x : m), null);
+  $("#an-insight").textContent = last && best && best !== last
+    ? `Best week for follow-backs: ${best.rate}% (week of ${new Date(best.day).toLocaleDateString(undefined, { day: "numeric", month: "short" })}). Latest week: ${last.rate}%.`
+    : "";
+  Charts.bars($("#chart-fbrate"), a.weeks, { key: "rate", label: "Followed back (%)" });
+  Charts.bars($("#chart-newf"), a.new_followers_per_week, { key: "new_followers", label: "New followers" });
+  const r = a.retention;
+  $("#an-retention").innerHTML = r ? `<h3 class="sub" style="margin-top:14px">Who stayed since the previous export</h3><div class="stats">${[
+      ["You followed first", r.you_followed_first], ["They followed first", r.they_followed_first], ["You don't follow them", r.you_dont_follow]]
+      .map(([label, g]) => stat(label, g.was ? `${Math.round(100 * g.still / g.was)}%` : "—", `${g.still} of ${g.was} still follow`)).join("")}</div>`
+    : `<p class="hint">Upload another export in a week or so to see who stayed and who left, by group.</p>`;
+  fans = a.fans;
+  const missing = fans.map((f) => f.username).filter((u) => !lookups[u]);
+  for (let i = 0; i < missing.length; i += 150) {
+    Object.assign(lookups, await api(`/api/ig/lookup?usernames=${encodeURIComponent(missing.slice(i, i + 150).join(","))}`));
+  }
+  renderFans();
+}
+
+function renderFans() {
+  const sort = $("#fans-sort").value;
+  const rows = fans.map((f) => ({ ...(lookups[f.username] || {}), ...f }));
+  rows.sort((a, b) => sort === "followers" ? (b.followers ?? -1) - (a.followers ?? -1)
+    : sort === "oldest" ? (a.since || Infinity) - (b.since || Infinity) : (b.since || 0) - (a.since || 0));
+  $("#fans-count").textContent = fans.length ? `${fans.length}` : "";
+  const fmtSince = (t) => t ? new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—";
+  $("#fans-table tbody").innerHTML = rows.map((r) => `<tr>
+    <td>${userLink(r.username)}</td><td>${fmtSince(r.since)}</td>
+    <td class="num">${r.status === "personal" ? '<span class="hint">personal</span>' : r.followers == null ? "—" : r.followers.toLocaleString()}</td>
+    <td class="num">${r.follows == null ? "—" : r.follows.toLocaleString()}</td>
+    <td>${esc(r.name || "")}</td></tr>`).join("") || `<tr><td colspan="5" class="hint">Upload an export to see this list.</td></tr>`;
+}
+
+$("#fans-sort").addEventListener("change", renderFans);
+$("#fans-lookup").addEventListener("click", async () => {
+  const btn = $("#fans-lookup"); btn.disabled = true;
+  try { await lookupMissing(fans.map((f) => f.username), $("#fans-msg"), renderFans); }
+  catch (e) { $("#fans-msg").className = "msg error"; $("#fans-msg").textContent = e.message; }
+  finally { btn.disabled = false; }
+});
