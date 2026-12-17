@@ -324,6 +324,16 @@ async function loadSettings() {
     ${s.last_refresh_error ? `<p class="msg error">Last refresh failed: ${esc(s.last_refresh_error)}</p>` : ""}
     ${!s.can_exchange ? `<p class="hint">Tip: set IG_APP_SECRET in .env so short-lived tokens are upgraded to 60-day tokens automatically.</p>` : ""}
     <div class="row">${s.never_expires ? "" : '<button id="st-refresh">Refresh token now</button>'}<button id="st-disconnect">Disconnect</button></div>`;
+  api("/api/ig/token/info").then((t) => {
+    if (!t.supported) return;
+    const needed = ["instagram_basic", "instagram_manage_insights", "instagram_manage_comments", "instagram_content_publish"];
+    const missing = needed.filter((p) => !t.scopes.includes(p));
+    const box = document.createElement("div");
+    box.className = "token-info";
+    box.innerHTML = `<p class="hint">Permissions on this token: ${t.scopes.map(esc).join(", ") || "none reported"}</p>` +
+      (missing.length ? `<p class="msg error">Missing: ${missing.join(", ")}. Generate a new token in the Meta app (after adding these) and paste it here.</p>` : "");
+    $("#st-status").appendChild(box);
+  }).catch((e) => console.warn("token info", e));
   if ($("#st-refresh")) $("#st-refresh").onclick = async () => {
     try { await api("/api/ig/token/refresh", { method: "POST" }); loadSettings(); } catch (e) { alert(e.message); }
   };

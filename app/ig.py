@@ -272,6 +272,23 @@ async def refresh_token_if_needed(force: bool = False) -> bool:
     return True
 
 
+async def token_info() -> dict:
+    """What Meta says about the stored token: permissions granted, type, expiry (Facebook API tokens)."""
+    token = get_setting("access_token")
+    if not token:
+        raise NotConnected("Not connected.")
+    if get_setting("graph_host") != "facebook":
+        return {"supported": False}
+    app_token = f"{config.IG_APP_ID}|{config.IG_APP_SECRET}" if config.IG_APP_ID and config.IG_APP_SECRET else token
+    async with httpx.AsyncClient(timeout=30) as http:
+        data = _raise_for(await http.get(f"{config.FB_GRAPH_BASE}/{config.GRAPH_VERSION}/debug_token",
+                                         params={"input_token": token, "access_token": app_token}))
+    d = data.get("data") or {}
+    return {"supported": True, "valid": d.get("is_valid"), "type": d.get("type"),
+            "scopes": sorted(d.get("scopes") or []), "expires_at": d.get("expires_at"),
+            "granular_scopes": d.get("granular_scopes") or []}
+
+
 def disconnect() -> None:
     set_settings(access_token=None, token_expires_at=None, token_issued_at=None, graph_host=None,
                  token_never_expires=None, ig_user_id=None, username=None, account_type=None,

@@ -57,6 +57,14 @@ async def refresh_token():
     return ig.token_status()
 
 
+@router.get("/api/ig/token/info")
+async def token_info():
+    try:
+        return await ig.token_info()
+    except Exception as exc:
+        raise _wrap(exc)
+
+
 @router.delete("/api/ig/token")
 def disconnect():
     ig.disconnect()
