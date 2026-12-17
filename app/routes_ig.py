@@ -49,6 +49,9 @@ async def refresh_token():
     except ig.IGError as exc:
         raise _wrap(exc)
     if not refreshed:
+        st = ig.token_status()
+        if st["never_expires"]:
+            raise HTTPException(400, "This token never expires, so it doesn't need refreshing.")
         raise HTTPException(400, "Tokens can only be refreshed once they are at least 24 hours old.")
     return ig.token_status()
 

@@ -45,9 +45,10 @@ async def sync_account(backfill_days: int = 30) -> dict:
     """Capture today's counts and fill daily insights for recent days."""
     errors: dict[str, str] = {}
     async with IG() as ig:
-        me = await ig.get("me", fields="user_id,username,followers_count,follows_count,media_count")
+        # Ask for the Instagram account by id: on the Facebook Graph API "me" is the Facebook user.
+        uid = ig.user_id
+        me = await ig.get(uid, fields="username,followers_count,follows_count,media_count")
         today = _utcnow().date()
-        uid = ig.user_id or me.get("user_id")
 
         # Time-series metrics: one call covers up to 30 days (Meta excludes today).
         since = int(datetime.combine(today - timedelta(days=backfill_days), datetime.min.time(), timezone.utc).timestamp())

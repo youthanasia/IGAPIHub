@@ -55,6 +55,8 @@ def token_status() -> dict:
         "user_id": get_setting("ig_user_id"),
         "account_type": get_setting("account_type"),
         "expires_at": expires,
+        "never_expires": bool(get_setting("token_never_expires")),
+        "api": "Facebook Graph API" if get_setting("graph_host") == "facebook" else "Instagram API",
         "issued_at": get_setting("token_issued_at"),
         "last_refresh_error": get_setting("last_refresh_error"),
         "oauth_available": bool(config.IG_APP_ID and config.IG_APP_SECRET and config.IG_REDIRECT_URI),
@@ -89,75 +91,156 @@ async def exchange_code(code: str) -> str:
     return await save_token(short)
 
 
-async def save_token(token: str) -> str:
-    """Store a pasted or OAuth token. Short-lived tokens are upgraded when the app secret is set."""
-    token = token.strip()
-    expires_in = None
-    if config.IG_APP_SECRET:
-        async with httpx.AsyncClient(timeout=30) as http:
-            resp = await http.get(f"{config.GRAPH_BASE}/access_token", params={
-                "grant_type": "ig_exchange_token",
-                "client_secret": config.IG_APP_SECRET,
-                "access_token": token,
-            })
-        try:
-            data = _raise_for(resp)
-            token, expires_in = data["access_token"], data.get("expires_in")
-        except IGError:
-            pass  # already long-lived (or exchange not allowed): keep the token as given
+def _host_base(host: str | None) -> str:
+    return config.FB_GRAPH_BASE if host == "facebook" else config.GRAPH_BASE
 
-    # Validate it and learn who it belongs to.
-    async with httpx.AsyncClient(timeout=30) as http:
+
+async def _identify(http: httpx.AsyncClient, token: str) -> dict:
+    """Work out which API the token is for and which Instagram account it controls.
+
+    1. Instagram Login token (graph.instagram.com) - older apps.
+    2. Token for the Instagram account on graph.facebook.com (Unified login).
+    3. Facebook user token: find the Instagram account linked to one of their Pages.
+    """
+    errors = []
+    try:
         me = _raise_for(await http.get(f"{config.GRAPH_BASE}/{config.GRAPH_VERSION}/me", params={
-            "fields": "user_id,username,account_type", "access_token": token,
-        }))
+            "fields": "user_id,username,account_type", "access_token": token}))
+        return {"host": "instagram", "user_id": me.get("user_id") or me.get("id"),
+                "username": me.get("username"), "account_type": me.get("account_type")}
+    except IGError as exc:
+        errors.append(f"Instagram API: {exc}")
+
+    fb = f"{config.FB_GRAPH_BASE}/{config.GRAPH_VERSION}"
+    try:
+        me = _raise_for(await http.get(f"{fb}/me", params={"fields": "id,username", "access_token": token}))
+        if me.get("username"):
+            return {"host": "facebook", "user_id": me["id"], "username": me["username"], "account_type": "PROFESSIONAL"}
+    except IGError:
+        pass  # a Facebook user has no username field: fall through to Pages
+    try:
+        pages = _raise_for(await http.get(f"{fb}/me/accounts", params={
+            "fields": "name,instagram_business_account{id,username}", "access_token": token}))
+        for page in pages.get("data", []):
+            iga = page.get("instagram_business_account")
+            if iga:
+                return {"host": "facebook", "user_id": iga["id"], "username": iga.get("username"),
+                        "account_type": f"PROFESSIONAL (via Page {page.get('name')})"}
+        errors.append("Facebook API: token works, but no Instagram professional account was found for it")
+    except IGError as exc:
+        errors.append(f"Facebook API: {exc}")
+    raise IGError("; ".join(errors))
+
+
+async def _facebook_expiry(http: httpx.AsyncClient, token: str) -> int | None:
+    """Unix expiry of a Facebook-API token: 0 = never expires, None = unknown."""
+    app_token = f"{config.IG_APP_ID}|{config.IG_APP_SECRET}" if config.IG_APP_ID and config.IG_APP_SECRET else token
+    try:
+        data = _raise_for(await http.get(f"{config.FB_GRAPH_BASE}/{config.GRAPH_VERSION}/debug_token",
+                                         params={"input_token": token, "access_token": app_token}))
+        return int((data.get("data") or {}).get("expires_at", 0))
+    except (IGError, ValueError):
+        return None
+
+
+async def _exchange(http: httpx.AsyncClient, host: str, token: str) -> tuple[str, int | None] | None:
+    """Swap a short-lived token for a long-lived one, if the app secret is configured."""
+    if not config.IG_APP_SECRET:
+        return None
+    try:
+        if host == "instagram":
+            data = _raise_for(await http.get(f"{config.GRAPH_BASE}/access_token", params={
+                "grant_type": "ig_exchange_token", "client_secret": config.IG_APP_SECRET, "access_token": token}))
+        else:
+            if not config.IG_APP_ID:
+                return None
+            data = _raise_for(await http.get(f"{config.FB_GRAPH_BASE}/{config.GRAPH_VERSION}/oauth/access_token", params={
+                "grant_type": "fb_exchange_token", "client_id": config.IG_APP_ID,
+                "client_secret": config.IG_APP_SECRET, "fb_exchange_token": token}))
+        return data["access_token"], data.get("expires_in")
+    except (IGError, KeyError):
+        return None  # already long-lived, or exchange not allowed: keep the token as given
+
+
+async def save_token(token: str) -> str:
+    """Store a pasted or OAuth token, whichever API it belongs to."""
+    token = "".join(token.split()).strip("\"'")  # drop stray spaces/newlines/quotes from copying
+    async with httpx.AsyncClient(timeout=30) as http:
+        who = await _identify(http, token)
+        host = who["host"]
+        expires_at: datetime | None
+        never = False
+        if host == "instagram":
+            swapped = await _exchange(http, host, token)
+            if swapped:
+                token = swapped[0]
+            expires_at = _now() + timedelta(seconds=int((swapped and swapped[1]) or 60 * 86400))
+        else:
+            exp = await _facebook_expiry(http, token)
+            if exp and exp - _now().timestamp() < 2 * 86400:  # short-lived: try to extend
+                swapped = await _exchange(http, host, token)
+                if swapped:
+                    token = swapped[0]
+                    exp = await _facebook_expiry(http, token)
+            never = exp == 0
+            expires_at = None if never else (
+                datetime.fromtimestamp(exp, timezone.utc) if exp else _now() + timedelta(days=60))
 
     now = _now()
     set_settings(
         access_token=token,
+        graph_host=host,
         token_issued_at=now.isoformat(timespec="seconds"),
-        # Unknown lifetime for pasted tokens: assume a long-lived token's 60 days.
-        token_expires_at=(now + timedelta(seconds=int(expires_in or 60 * 86400))).isoformat(timespec="seconds"),
-        ig_user_id=me.get("user_id") or me.get("id"),
-        username=me.get("username"),
-        account_type=me.get("account_type"),
+        token_expires_at=expires_at.isoformat(timespec="seconds") if expires_at else None,
+        token_never_expires="1" if never else None,
+        ig_user_id=who["user_id"],
+        username=who["username"],
+        account_type=who["account_type"],
         last_refresh_error=None,
     )
-    return me.get("username") or ""
+    return who["username"] or ""
 
 
 async def refresh_token_if_needed(force: bool = False) -> bool:
     token = get_setting("access_token")
-    if not token:
+    if not token or get_setting("token_never_expires"):
         return False
+    host = get_setting("graph_host") or "instagram"
     expires = datetime.fromisoformat(get_setting("token_expires_at") or _now().isoformat())
     issued = datetime.fromisoformat(get_setting("token_issued_at") or _now().isoformat())
     if not force and expires - _now() > timedelta(days=REFRESH_WHEN_DAYS_LEFT):
         return False
-    if _now() - issued < MIN_AGE_FOR_REFRESH:
+    if host == "instagram" and _now() - issued < MIN_AGE_FOR_REFRESH:
         return False
     async with httpx.AsyncClient(timeout=30) as http:
-        resp = await http.get(f"{config.GRAPH_BASE}/refresh_access_token", params={
-            "grant_type": "ig_refresh_token", "access_token": token,
-        })
-    try:
-        data = _raise_for(resp)
-    except IGError as exc:
-        set_settings(last_refresh_error=f"{_now():%Y-%m-%d %H:%M} {exc}")
-        raise
+        try:
+            if host == "instagram":
+                data = _raise_for(await http.get(f"{config.GRAPH_BASE}/refresh_access_token", params={
+                    "grant_type": "ig_refresh_token", "access_token": token}))
+                new_token, expires_in = data["access_token"], data.get("expires_in", 60 * 86400)
+            else:
+                swapped = await _exchange(http, host, token)
+                if not swapped:
+                    raise IGError("Couldn't extend the token: set IG_APP_ID and IG_APP_SECRET in .env, "
+                                  "or generate a new token and paste it in Settings.")
+                new_token, expires_in = swapped[0], swapped[1] or 60 * 86400
+        except IGError as exc:
+            set_settings(last_refresh_error=f"{_now():%Y-%m-%d %H:%M} {exc}")
+            raise
     now = _now()
     set_settings(
-        access_token=data["access_token"],
+        access_token=new_token,
         token_issued_at=now.isoformat(timespec="seconds"),
-        token_expires_at=(now + timedelta(seconds=int(data.get("expires_in", 60 * 86400)))).isoformat(timespec="seconds"),
+        token_expires_at=(now + timedelta(seconds=int(expires_in))).isoformat(timespec="seconds"),
         last_refresh_error=None,
     )
     return True
 
 
 def disconnect() -> None:
-    set_settings(access_token=None, token_expires_at=None, token_issued_at=None,
-                 ig_user_id=None, username=None, account_type=None, last_refresh_error=None)
+    set_settings(access_token=None, token_expires_at=None, token_issued_at=None, graph_host=None,
+                 token_never_expires=None, ig_user_id=None, username=None, account_type=None,
+                 last_refresh_error=None)
 
 
 # ------------------------------------------------------------------ client
@@ -170,7 +253,7 @@ class IG:
         self.user_id = get_setting("ig_user_id")
         if not self.token:
             raise NotConnected("Not connected to Instagram yet. Add an access token in Settings.")
-        self.base = f"{config.GRAPH_BASE}/{config.GRAPH_VERSION}"
+        self.base = f"{_host_base(get_setting('graph_host'))}/{config.GRAPH_VERSION}"
 
     async def __aenter__(self):
         self.http = httpx.AsyncClient(timeout=60)

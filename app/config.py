@@ -20,6 +20,8 @@ IG_APP_SECRET = _get("IG_APP_SECRET")
 IG_REDIRECT_URI = _get("IG_REDIRECT_URI")
 GRAPH_VERSION = _get("IG_GRAPH_VERSION", "v24.0")
 GRAPH_BASE = _get("IG_GRAPH_BASE", "https://graph.instagram.com")
+# Newer Meta apps ("Unified login") issue tokens for Facebook's Graph API instead.
+FB_GRAPH_BASE = _get("FB_GRAPH_BASE", "https://graph.facebook.com")
 OAUTH_BASE = _get("IG_OAUTH_BASE", "https://api.instagram.com")
 AUTHORIZE_URL = _get("IG_AUTHORIZE_URL", "https://www.instagram.com/oauth/authorize")
 

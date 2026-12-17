@@ -15,44 +15,47 @@ Choose **Creator** or **Business** (both work). It's free and reversible.
 
 ## 2. Create a Meta developer app
 
-1. Go to https://developers.facebook.com and log in (register as a developer if asked).
-2. **My Apps → Create app**.
-3. Use case: choose **Manage messaging & content on Instagram** (or "Other" → app type **Business**).
-4. Give it a name (e.g. "IGAPIHub") and create it.
+1. Go to https://developers.facebook.com/apps (click **Get Started** and verify your account first if
+   there's no **My Apps** link; if phone verification fails, use the credit-card option).
+2. **Create app** → name it (avoid "Instagram"/"IG" in the name) → use case
+   **Manage messaging & content on Instagram** → **I don't want to connect a business portfolio yet** →
+   **Go to dashboard**.
 
-## 3. Add Instagram with Instagram Login
+## 3. Generate a token (Unified login, apps created from late 2025)
 
-1. In the app dashboard, open **Instagram → API setup with Instagram login**.
-2. Under **Generate access tokens**, click **Add account** and log in to your Instagram account.
-   - If asked, add yourself as an **Instagram Tester** under **App roles → Roles**, then accept the
-     invite in Instagram: **Settings → Apps and websites → Tester invites**.
-3. Make sure these permissions are listed/enabled:
-   - `instagram_business_basic`
-   - `instagram_business_manage_insights`
-   - `instagram_business_manage_comments`
-   - `instagram_business_content_publish`
-4. Click **Generate token** next to your account and copy it.
+New apps no longer get "API setup with Instagram login"; they use **Unified login** instead.
 
-## 4. Put the app details in `.env`
+1. **Use cases → Customize** (Instagram API) → **Permissions and features**: click **Add** next to
+   `instagram_business_basic`, `instagram_business_content_publish`,
+   `instagram_business_manage_comments`, `instagram_business_manage_insights`.
+2. **API setup with Unified login**. If it asks for a **business portfolio**, create one (free:
+   name, your name, email).
+3. **1. Configure your app**: create a configuration if none exists (the default is fine).
+4. **App roles → Roles → Add people → Instagram Tester**: add your Instagram username, then accept in
+   the Instagram app under **Settings → Apps and websites → Tester invites**.
+5. **2. Generate access tokens → Add account**, log in to Instagram, then **Generate token** and copy it.
 
-Copy `.env.example` to `.env` in the project folder and fill in:
+The dashboard accepts both token types (Instagram API and Facebook Graph API) and works out which
+one it has. Some Unified-login tokens never expire.
+
+## 4. Put the app details in `.env` (optional but recommended)
+
+Copy `.env.example` to `.env` (`run.ps1` does this on first run) and fill in, from
+**App settings → Basic**:
 
 ```
-IG_APP_ID=...        # Instagram app ID (shown on the "API setup with Instagram login" page)
-IG_APP_SECRET=...    # Instagram app secret (same page)
+IG_APP_ID=...
+IG_APP_SECRET=...
 ```
 
-The secret lets the dashboard upgrade short-lived tokens to 60-day tokens. `.env` is ignored by
-git, so it never goes to GitHub. Restart the dashboard after editing it.
+These let the dashboard extend expiring tokens. `.env` is ignored by git. Restart after editing.
 
 ## 5. Connect the dashboard
 
-1. Start the dashboard (`.\run.ps1`) and open http://localhost:8000.
-2. Go to **Settings**, paste the token, click **Save token**.
-3. Open **Overview** and click **Sync now**.
+1. Start the dashboard (`.\run.ps1`), open **Settings**, paste the token, click **Save token**.
+2. Open **Overview** and click **Sync now**.
 
-The token lasts 60 days. The dashboard refreshes it automatically while it's running (when fewer
-than 10 days are left). If it ever expires, generate a new one (step 3.4) and paste it again.
+If the token expires, generate a new one (step 3.5) and paste it again.
 
 ## Optional: publishing files from your PC
 

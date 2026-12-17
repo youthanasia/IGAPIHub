@@ -313,14 +313,16 @@ async function loadSettings() {
     $("#st-status").innerHTML = `<p>Not connected.</p>`;
     return;
   }
-  const days = Math.round((new Date(s.expires_at) - Date.now()) / 86400000);
+  const days = s.expires_at ? Math.round((new Date(s.expires_at) - Date.now()) / 86400000) : null;
+  const expiry = s.never_expires ? "The token never expires."
+    : s.expires_at ? `Token expires ${fmtDate(s.expires_at)} (${days} days); refreshed automatically when under 10 days.`
+    : "Token expiry unknown.";
   $("#st-status").innerHTML = `
-    <p>Connected as <b>@${esc(s.username)}</b> (${esc(s.account_type || "")}).
-      Token expires ${fmtDate(s.expires_at)} (${days} days); refreshed automatically when under 10 days.</p>
+    <p>Connected as <b>@${esc(s.username)}</b> (${esc(s.account_type || "")}) via the ${esc(s.api)}. ${expiry}</p>
     ${s.last_refresh_error ? `<p class="msg error">Last refresh failed: ${esc(s.last_refresh_error)}</p>` : ""}
     ${!s.can_exchange ? `<p class="hint">Tip: set IG_APP_SECRET in .env so short-lived tokens are upgraded to 60-day tokens automatically.</p>` : ""}
-    <div class="row"><button id="st-refresh">Refresh token now</button><button id="st-disconnect">Disconnect</button></div>`;
-  $("#st-refresh").onclick = async () => {
+    <div class="row">${s.never_expires ? "" : '<button id="st-refresh">Refresh token now</button>'}<button id="st-disconnect">Disconnect</button></div>`;
+  if ($("#st-refresh")) $("#st-refresh").onclick = async () => {
     try { await api("/api/ig/token/refresh", { method: "POST" }); loadSettings(); } catch (e) { alert(e.message); }
   };
   $("#st-disconnect").onclick = async () => {
