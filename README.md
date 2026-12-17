@@ -1,26 +1,62 @@
-# Instagram Growth Dashboard
+# IGAPIHub: Instagram Growth Dashboard
 
-A local dashboard for managing and growing an Instagram account.
+A local dashboard for managing and growing an Instagram account, using Meta's official
+Instagram API plus Instagram's own data exports.
 
 ## Run it
+
+First time on a machine:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
+copy .env.example .env    # then fill it in, see docs/META_SETUP.md
+```
+
+Then:
 
 ```powershell
 .\run.ps1
 ```
 
-Then open http://localhost:8000. First-time setup on a new machine:
+and open http://localhost:8000. Connect your account under **Settings** (steps in
+[docs/META_SETUP.md](docs/META_SETUP.md)).
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -r requirements.txt
-```
+## Tabs
 
-## Features
+| Tab | What it does | Needs API token |
+|---|---|---|
+| **Overview** | Followers over time, daily follows vs unfollows, daily reach | Yes |
+| **Content** | Rank posts and reels by follows gained, reach, shares, saves, engagement, watch time | Yes |
+| **Comments** | Inbox of comments needing a reply; reply, hide, delete, mark done | Yes |
+| **Publish** | Post now or schedule images, carousels, reels, stories, and trial reels | Yes |
+| **Follower changes** | Upload Instagram data exports to see who unfollowed, who's new, who doesn't follow back | No |
+| **Outreach** | Log accounts you engage with; statuses update from each export | No |
+| **Settings** | Connect, refresh or disconnect the access token | |
 
-- **Follower changes**: upload Instagram data exports (JSON) to see who unfollowed,
-  new followers, who doesn't follow you back, and who you don't follow back.
-- **Outreach tracker**: log accounts you've engaged with; statuses update
-  automatically from each new export (followed back / unfollowed later).
-- **Instagram API** *(next)*: live insights, comments, and scheduled publishing.
+Tabs can be bookmarked directly, e.g. http://localhost:8000/#content.
 
-Data is stored locally in `data/dashboard.db` (SQLite).
+## Background jobs
+
+While the dashboard is running it:
+
+- refreshes the access token when fewer than 10 days are left,
+- syncs account insights once a day (daily history builds up over time),
+- publishes scheduled posts when they're due (checked every 30 seconds).
+
+Scheduled posts only go out while the dashboard is running.
+
+## Data and security
+
+- Everything is stored locally in `data/dashboard.db` (SQLite). `data/` and `.env` are ignored by git.
+- The dashboard only answers requests from this PC. If `PUBLIC_BASE_URL` is set (for publishing
+  uploaded files), only `/uploads/...` and the OAuth callback are reachable through it.
+
+## Code
+
+- `app/main.py`: app setup, export uploads, outreach tracker
+- `app/ig.py`: Instagram API client and token handling
+- `app/services.py`: insights, content ranking, comments, publishing, scheduler
+- `app/routes_ig.py`: HTTP routes for the live Instagram features
+- `app/exports.py`: Instagram data-export parser
+- `static/`: the dashboard frontend (`app.js`, `ig.js`, `charts.js`)

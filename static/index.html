@@ -10,15 +10,19 @@
   <header>
     <h1>Growth Dashboard</h1>
     <nav>
-      <button class="tab active" data-tab="changes">Follower changes</button>
+      <button class="tab active" data-tab="overview">Overview</button>
+      <button class="tab" data-tab="content">Content</button>
+      <button class="tab" data-tab="comments">Comments</button>
+      <button class="tab" data-tab="publish">Publish</button>
+      <button class="tab" data-tab="changes">Follower changes</button>
       <button class="tab" data-tab="outreach">Outreach</button>
-      <button class="tab" data-tab="api">Instagram API</button>
+      <button class="tab" data-tab="settings">Settings</button>
     </nav>
   </header>
 
   <main>
     <!-- ======================= FOLLOWER CHANGES ======================= -->
-    <section id="tab-changes" class="panel active">
+    <section id="tab-changes" class="panel">
       <div class="card">
         <h2>Upload an Instagram data export</h2>
         <p class="hint">
@@ -98,22 +102,122 @@
       </div>
     </section>
 
-    <!-- ======================== INSTAGRAM API ========================= -->
-    <section id="tab-api" class="panel">
+    <!-- ========================== OVERVIEW =========================== -->
+    <section id="tab-overview" class="panel active">
+      <div class="notice" data-needs-connection hidden>Not connected to Instagram yet. <a href="#" data-goto="settings">Connect in Settings</a> to see live data.</div>
+      <div class="row between toolbar">
+        <div class="row small">Range
+          <select id="ov-range"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select>
+        </div>
+        <div class="row small"><span id="ov-synced" class="hint"></span><button id="ov-sync">Sync now</button></div>
+      </div>
+      <p id="ov-errors" class="msg error"></p>
+      <div class="stats" id="ov-stats"></div>
+      <div class="card"><h2>Followers</h2><div id="chart-followers" class="chart"></div></div>
+      <div class="card"><h2>Follows and unfollows per day</h2><div id="chart-follows" class="chart"></div></div>
+      <div class="card"><h2>Accounts reached per day</h2><div id="chart-reach" class="chart"></div></div>
+    </section>
+
+    <!-- =========================== CONTENT ============================ -->
+    <section id="tab-content" class="panel">
+      <div class="notice" data-needs-connection hidden>Not connected to Instagram yet. <a href="#" data-goto="settings">Connect in Settings</a>.</div>
+      <div class="row between toolbar">
+        <div class="row small">
+          Show <select id="ct-type"><option value="">All</option><option value="REELS">Reels</option><option value="FEED">Posts</option></select>
+          Rank by <select id="ct-sort">
+            <option value="follows">Follows gained</option>
+            <option value="follows_per_1k">Follows per 1k reached</option>
+            <option value="reach">Reach</option>
+            <option value="views">Views</option>
+            <option value="shares">Shares</option>
+            <option value="saved">Saves</option>
+            <option value="engagement_rate">Engagement rate</option>
+            <option value="ig_reels_avg_watch_time">Avg watch time (reels)</option>
+            <option value="timestamp">Newest</option>
+          </select>
+        </div>
+        <div class="row small"><span id="ct-msg" class="hint"></span><button id="ct-refresh">Refresh insights</button></div>
+      </div>
+      <p class="hint">Meta doesn't report every metric for every post type (for example, follows are usually missing for reels). Missing values show as "—". Reach and engagement are the best comparison for reels.</p>
+      <div class="card"><table id="ct-table"><thead><tr>
+        <th></th><th>Post</th><th class="num">Reach</th><th class="num">Views</th><th class="num">Likes</th><th class="num">Comments</th>
+        <th class="num">Shares</th><th class="num">Saves</th><th class="num">Follows</th><th class="num">Eng. rate</th><th class="num">Avg watch</th>
+      </tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <!-- =========================== COMMENTS =========================== -->
+    <section id="tab-comments" class="panel">
+      <div class="notice" data-needs-connection hidden>Not connected to Instagram yet. <a href="#" data-goto="settings">Connect in Settings</a>.</div>
+      <div class="row between toolbar">
+        <div class="row small">
+          <select id="cm-filter">
+            <option value="todo">Needs reply</option>
+            <option value="all">All comments</option>
+          </select>
+        </div>
+        <div class="row small"><span id="cm-msg" class="hint"></span><button id="cm-refresh">Refresh</button></div>
+      </div>
+      <div id="cm-list"></div>
+    </section>
+
+    <!-- =========================== PUBLISH ============================ -->
+    <section id="tab-publish" class="panel">
+      <div class="notice" data-needs-connection hidden>Not connected to Instagram yet. <a href="#" data-goto="settings">Connect in Settings</a>.</div>
       <div class="card">
-        <h2>Coming next: live Instagram data</h2>
-        <p>Once your Meta developer app and access token are set up, this tab will show:</p>
-        <ul>
-          <li>Daily follower count and follows/unfollows</li>
-          <li>Reach, views, shares, saves and <b>follows gained</b> for each reel and post</li>
-          <li>A comments inbox with replies</li>
-          <li>Scheduled publishing, including trial reels</li>
-        </ul>
-        <p class="hint">Requirements: a Professional (Business or Creator) Instagram account and an app at developers.facebook.com.</p>
+        <div class="row between"><h2>New post</h2><span id="pb-limit" class="hint"></span></div>
+        <form id="pb-form" class="stack">
+          <div class="row wrap">
+            <label>Type <select id="pb-kind">
+              <option value="REELS">Reel</option><option value="IMAGE">Image</option>
+              <option value="CAROUSEL">Carousel (2–10)</option><option value="STORIES">Story</option>
+            </select></label>
+            <label id="pb-trial-wrap"><input type="checkbox" id="pb-trial"> Trial reel (shown to non-followers first)</label>
+            <label id="pb-grad-wrap" hidden>After the trial
+              <select id="pb-grad">
+                <option value="MANUAL">I'll decide whether to share with followers</option>
+                <option value="SS_PERFORMANCE">Share automatically if it performs well</option>
+              </select></label>
+            <label id="pb-feed-wrap"><input type="checkbox" id="pb-feed" checked> Also show in feed</label>
+          </div>
+          <label class="stack">Media URLs (public https:// links, one per line)
+            <textarea id="pb-urls" rows="3" placeholder="https://..."></textarea></label>
+          <div class="row small"><input type="file" id="pb-file" accept=".jpg,.jpeg,.png,.mp4,.mov"><button type="button" id="pb-upload">Upload from PC</button><span id="pb-upload-msg" class="hint"></span></div>
+          <label class="stack">Caption <textarea id="pb-caption" rows="4" maxlength="2200"></textarea></label>
+          <div class="row wrap">
+            <label><input type="radio" name="pb-when" value="now" checked> Post now</label>
+            <label><input type="radio" name="pb-when" value="later"> Schedule for</label>
+            <input type="datetime-local" id="pb-at">
+            <button type="submit">Save</button>
+          </div>
+          <p id="pb-msg" class="msg"></p>
+        </form>
+        <p class="hint">Instagram downloads the media from the URL, so it must be publicly reachable. Scheduled posts go out while this dashboard is running. Trial reels via the API: confirm against Meta's current docs on first use.</p>
+      </div>
+      <div class="card">
+        <h2>Queue and history</h2>
+        <table id="pb-table"><thead><tr><th>When</th><th>Type</th><th>Caption</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+
+    <!-- =========================== SETTINGS =========================== -->
+    <section id="tab-settings" class="panel">
+      <div class="card">
+        <h2>Instagram connection</h2>
+        <div id="st-status"></div>
+        <form id="st-token-form" class="stack">
+          <label class="stack">Access token
+            <input id="st-token" type="password" placeholder="Paste the token generated in your Meta app" autocomplete="off"></label>
+          <div class="row"><button type="submit">Save token</button><a id="st-oauth" href="/auth/login" hidden>or log in with Instagram</a></div>
+          <p id="st-msg" class="msg"></p>
+        </form>
+        <p class="hint">Get a token from developers.facebook.com → your app → Instagram → API setup with Instagram login → Generate token.
+          Tokens last 60 days; the dashboard refreshes them automatically while it's running. Setup steps are in <code>docs/META_SETUP.md</code>.</p>
       </div>
     </section>
   </main>
 
   <script src="/static/app.js"></script>
+  <script src="/static/charts.js"></script>
+  <script src="/static/ig.js"></script>
 </body>
 </html>

@@ -1,0 +1,37 @@
+"""Settings from .env (see .env.example). Secrets never go in git."""
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT / ".env")
+
+
+def _get(name: str, default: str = "") -> str:
+    return os.environ.get(name, default).strip()
+
+
+IG_APP_ID = _get("IG_APP_ID")
+IG_APP_SECRET = _get("IG_APP_SECRET")
+# Must exactly match a redirect URI configured in the Meta app (Instagram Login requires HTTPS,
+# e.g. a VS Code dev tunnel URL + /auth/callback). Optional: you can paste a token instead.
+IG_REDIRECT_URI = _get("IG_REDIRECT_URI")
+GRAPH_VERSION = _get("IG_GRAPH_VERSION", "v24.0")
+GRAPH_BASE = _get("IG_GRAPH_BASE", "https://graph.instagram.com")
+OAUTH_BASE = _get("IG_OAUTH_BASE", "https://api.instagram.com")
+AUTHORIZE_URL = _get("IG_AUTHORIZE_URL", "https://www.instagram.com/oauth/authorize")
+
+# Public HTTPS address of this dashboard (e.g. a dev tunnel). Needed only to publish files
+# uploaded from your PC, because Instagram fetches media from a public URL.
+PUBLIC_BASE_URL = _get("PUBLIC_BASE_URL").rstrip("/")
+
+SCOPES = [
+    "instagram_business_basic",
+    "instagram_business_manage_insights",
+    "instagram_business_manage_comments",
+    "instagram_business_content_publish",
+]
+
+UPLOAD_DIR = ROOT / "data" / "uploads"

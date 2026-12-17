@@ -38,7 +38,75 @@ CREATE TABLE IF NOT EXISTS outreach (
     created_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_outreach_username ON outreach(username);
+
+-- key/value store: access token, token expiry, account id, etc.
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
+
+-- one row per day from the live API
+CREATE TABLE IF NOT EXISTS account_daily (
+    day         TEXT PRIMARY KEY,       -- YYYY-MM-DD (UTC)
+    followers   INTEGER,                -- followers_count when captured (NULL for backfilled days)
+    follows     INTEGER,                -- accounts you follow
+    media_count INTEGER,
+    new_follows INTEGER,                -- follows that day (insights)
+    unfollows   INTEGER,                -- unfollows that day (insights)
+    net_change  INTEGER,                -- follower_count insight (daily net)
+    reach       INTEGER,
+    views       INTEGER,
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS media_cache (
+    media_id     TEXT PRIMARY KEY,
+    data         TEXT NOT NULL,         -- JSON: media fields + insights
+    fetched_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS comment_state (
+    comment_id TEXT PRIMARY KEY,
+    handled    INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS scheduled_posts (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind         TEXT NOT NULL CHECK (kind IN ('IMAGE', 'CAROUSEL', 'REELS', 'STORIES')),
+    media_urls   TEXT NOT NULL,         -- JSON list of public URLs
+    caption      TEXT,
+    trial        INTEGER NOT NULL DEFAULT 0,
+    graduation   TEXT,                  -- MANUAL | SS_PERFORMANCE (trial reels)
+    share_to_feed INTEGER NOT NULL DEFAULT 1,
+    publish_at   TEXT NOT NULL,         -- ISO UTC
+    status       TEXT NOT NULL DEFAULT 'scheduled'
+                 CHECK (status IN ('scheduled', 'publishing', 'published', 'failed', 'cancelled')),
+    container_id TEXT,
+    media_id     TEXT,
+    permalink    TEXT,
+    error        TEXT,
+    created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
+
+
+def get_setting(key: str, default: str | None = None) -> str | None:
+    with connect() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def set_settings(**values) -> None:
+    with connect() as conn:
+        for k, v in values.items():
+            if v is None:
+                conn.execute("DELETE FROM settings WHERE key = ?", (k,))
+            else:
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (k, str(v)),
+                )
 
 
 def init_db() -> None:

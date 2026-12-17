@@ -1,18 +1,54 @@
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
 from datetime import date, datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
+from . import config
 from .db import connect, init_db
 from .exports import ExportError, parse_export
+from .routes_ig import router as ig_router
+from .services import scheduler_loop
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 
-app = FastAPI(title="Instagram Growth Dashboard")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    task = asyncio.create_task(scheduler_loop())
+    yield
+    task.cancel()
+    with suppress(asyncio.CancelledError):
+        await task
+
+
+app = FastAPI(title="Instagram Growth Dashboard", lifespan=lifespan)
 init_db()
+app.include_router(ig_router)
+
+PUBLIC_HOST = urlparse(config.PUBLIC_BASE_URL).hostname if config.PUBLIC_BASE_URL else None
+PUBLIC_PATHS = ("/uploads/", "/auth/callback")
+
+
+@app.middleware("http")
+async def local_only(request: Request, call_next):
+    """The dashboard controls your account, so only media files and the OAuth callback may be
+    reached through a public tunnel. Everything else answers to this PC only."""
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(":")[0]
+    external = bool(request.headers.get("x-forwarded-for")) or (PUBLIC_HOST and host == PUBLIC_HOST)
+    client = request.client.host if request.client else ""
+    if (external or client not in ("127.0.0.1", "::1", "localhost", "testclient")) \
+            and not request.url.path.startswith(PUBLIC_PATHS):
+        return PlainTextResponse("Not available remotely.", status_code=403)
+    return await call_next(request)
 
 
 # ---------------------------------------------------------------- snapshots
@@ -214,6 +250,8 @@ def delete_outreach(oid: int):
 # ---------------------------------------------------------------- frontend
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/uploads", StaticFiles(directory=config.UPLOAD_DIR), name="uploads")
 
 
 @app.get("/")

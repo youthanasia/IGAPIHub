@@ -1,0 +1,398 @@
+"""Live Instagram features: insights history, content ranking, comments, publishing.
+
+Metric names follow Meta's Instagram API docs (2025-2026). Meta renames/retires metrics
+regularly, so every metric is fetched defensively: a metric that errors is skipped and
+remembered as unsupported instead of breaking the whole page.
+"""
+
+import asyncio
+import json
+import logging
+from datetime import date, datetime, timedelta, timezone
+
+from .db import connect, get_setting, set_settings
+from .ig import IG, IGError, NotConnected, refresh_token_if_needed
+
+log = logging.getLogger("igdash")
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _day_from_end_time(end_time: str) -> str:
+    """Insights 'day' values carry the END of the day; step back to the day they describe."""
+    return (datetime.fromisoformat(end_time.replace("+0000", "+00:00")) - timedelta(days=1)).date().isoformat()
+
+
+def _upsert_day(conn, day: str, **cols) -> None:
+    cols = {k: v for k, v in cols.items() if v is not None}
+    if not cols:
+        return
+    names = ", ".join(cols)
+    marks = ", ".join("?" for _ in cols)
+    updates = ", ".join(f"{k} = excluded.{k}" for k in cols)
+    conn.execute(
+        f"INSERT INTO account_daily (day, {names}) VALUES (?, {marks}) "
+        f"ON CONFLICT(day) DO UPDATE SET {updates}, updated_at = datetime('now')",
+        (day, *cols.values()),
+    )
+
+
+# ================================================================ #985 insights
+
+async def sync_account(backfill_days: int = 30) -> dict:
+    """Capture today's counts and fill daily insights for recent days."""
+    errors: dict[str, str] = {}
+    async with IG() as ig:
+        me = await ig.get("me", fields="user_id,username,followers_count,follows_count,media_count")
+        today = _utcnow().date()
+        uid = ig.user_id or me.get("user_id")
+
+        # Time-series metrics: one call covers up to 30 days (Meta excludes today).
+        since = int(datetime.combine(today - timedelta(days=backfill_days), datetime.min.time(), timezone.utc).timestamp())
+        until = int(datetime.combine(today, datetime.min.time(), timezone.utc).timestamp())
+        series: dict[str, dict[str, int]] = {}
+        for metric in ("follower_count", "reach"):
+            try:
+                data = await ig.get(f"{uid}/insights", metric=metric, period="day", since=since, until=until)
+                for m in data.get("data", []):
+                    series[metric] = {_day_from_end_time(v["end_time"]): v.get("value") for v in m.get("values", [])}
+            except IGError as exc:
+                errors[metric] = str(exc)
+
+        # Total-value metrics need one call per day. Only fetch days we don't have yet
+        # (plus the last 2, which Meta may still be updating).
+        with connect() as conn:
+            have = {r["day"] for r in conn.execute(
+                "SELECT day FROM account_daily WHERE new_follows IS NOT NULL OR views IS NOT NULL")}
+        per_day: dict[str, dict] = {}
+        for back in range(1, backfill_days + 1):
+            d = today - timedelta(days=back)
+            if d.isoformat() in have and back > 2:
+                continue
+            start = int(datetime.combine(d, datetime.min.time(), timezone.utc).timestamp())
+            row = per_day.setdefault(d.isoformat(), {})
+            try:
+                data = await ig.get(f"{uid}/insights", metric="follows_and_unfollows",
+                                    period="day", metric_type="total_value", breakdown="follow_type",
+                                    since=start, until=start + 86400)
+                for m in data.get("data", []):
+                    for b in (m.get("total_value") or {}).get("breakdowns", []):
+                        for r in b.get("results", []):
+                            kind = (r.get("dimension_values") or [""])[0]
+                            # Meta: FOLLOWER = accounts that followed, NON_FOLLOWER = accounts that unfollowed
+                            if kind == "FOLLOWER":
+                                row["new_follows"] = r.get("value", 0)
+                            elif kind == "NON_FOLLOWER":
+                                row["unfollows"] = r.get("value", 0)
+                    if m.get("total_value") and not (m["total_value"].get("breakdowns")):
+                        row.setdefault("new_follows", 0)
+                        row.setdefault("unfollows", 0)
+            except IGError as exc:
+                errors["follows_and_unfollows"] = str(exc)
+                break  # same error every day: stop early
+            try:
+                data = await ig.get(f"{uid}/insights", metric="views", period="day",
+                                    metric_type="total_value", since=start, until=start + 86400)
+                for m in data.get("data", []):
+                    row["views"] = (m.get("total_value") or {}).get("value")
+            except IGError as exc:
+                errors["views"] = str(exc)
+
+    with connect() as conn:
+        _upsert_day(conn, today.isoformat(), followers=me.get("followers_count"),
+                    follows=me.get("follows_count"), media_count=me.get("media_count"))
+        days = set(per_day) | set(series.get("follower_count", {})) | set(series.get("reach", {}))
+        for d in days:
+            _upsert_day(conn, d,
+                        net_change=series.get("follower_count", {}).get(d),
+                        reach=series.get("reach", {}).get(d),
+                        **per_day.get(d, {}))
+    set_settings(last_account_sync=_utcnow().isoformat(timespec="seconds"),
+                 last_account_sync_errors=json.dumps(errors) if errors else None)
+    return {"followers": me.get("followers_count"), "errors": errors}
+
+
+def account_history(days: int = 90) -> dict:
+    with connect() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM account_daily WHERE day >= ? ORDER BY day",
+            ((date.today() - timedelta(days=days)).isoformat(),))]
+    errs = get_setting("last_account_sync_errors")
+    return {"days": rows, "last_sync": get_setting("last_account_sync"),
+            "errors": json.loads(errs) if errs else {}}
+
+
+# ================================================================ #986 content ranking
+
+MEDIA_FIELDS = ("id,caption,media_type,media_product_type,permalink,thumbnail_url,media_url,"
+                "timestamp,like_count,comments_count")
+
+# Candidate metrics per product type; unsupported ones are discovered and dropped.
+METRICS = {
+    "FEED": ["reach", "views", "likes", "comments", "shares", "saved", "total_interactions",
+             "follows", "profile_visits"],
+    "REELS": ["reach", "views", "likes", "comments", "shares", "saved", "total_interactions",
+              "ig_reels_avg_watch_time", "ig_reels_video_view_total_time", "follows", "profile_visits"],
+    "STORY": ["reach", "views", "replies", "shares", "follows", "profile_visits", "total_interactions"],
+}
+_unsupported: dict[str, set[str]] = {}
+CACHE_HOURS = 6
+
+
+async def _media_insights(ig: IG, media: dict) -> tuple[dict, dict]:
+    ptype = media.get("media_product_type") or "FEED"
+    wanted = [m for m in METRICS.get(ptype, METRICS["FEED"]) if m not in _unsupported.get(ptype, set())]
+    values, errors = {}, {}
+
+    def take(data):
+        for m in data.get("data", []):
+            vals = m.get("values") or [{}]
+            values[m["name"]] = (m.get("total_value") or {}).get("value", vals[0].get("value"))
+
+    try:
+        take(await ig.get(f"{media['id']}/insights", metric=",".join(wanted)))
+    except IGError:
+        for metric in wanted:  # find out which metric(s) Meta rejected
+            try:
+                take(await ig.get(f"{media['id']}/insights", metric=metric))
+            except IGError as exc:
+                errors[metric] = str(exc)
+                if exc.code == 100:  # invalid parameter = metric not available for this type
+                    _unsupported.setdefault(ptype, set()).add(metric)
+    return values, errors
+
+
+async def content_ranking(limit: int = 50, refresh: bool = False) -> dict:
+    async with IG() as ig:
+        media = await ig.paged(f"{ig.user_id}/media", limit, fields=MEDIA_FIELDS)
+        with connect() as conn:
+            cache = {r["media_id"]: (json.loads(r["data"]), r["fetched_at"]) for r in conn.execute(
+                "SELECT * FROM media_cache")}
+        stale_before = (_utcnow() - timedelta(hours=CACHE_HOURS)).strftime("%Y-%m-%d %H:%M:%S")
+        out, all_errors = [], {}
+        for m in media:
+            cached = cache.get(m["id"])
+            if cached and not refresh and cached[1] > stale_before:
+                insights = cached[0].get("insights", {})
+            else:
+                insights, errs = await _media_insights(ig, m)
+                all_errors.update(errs)
+                with connect() as conn:
+                    conn.execute(
+                        "INSERT INTO media_cache (media_id, data) VALUES (?, ?) ON CONFLICT(media_id) "
+                        "DO UPDATE SET data = excluded.data, fetched_at = datetime('now')",
+                        (m["id"], json.dumps({"insights": insights})))
+            reach = insights.get("reach") or 0
+            interactions = insights.get("total_interactions")
+            if interactions is None:
+                interactions = sum(insights.get(k) or 0 for k in ("likes", "comments", "shares", "saved"))
+            out.append({
+                **m,
+                "insights": insights,
+                "engagement_rate": round(100 * interactions / reach, 1) if reach else None,
+                # Follows per 1,000 accounts reached: compares posts of different sizes.
+                "follows_per_1k": round(1000 * insights["follows"] / reach, 2)
+                    if reach and insights.get("follows") is not None else None,
+            })
+    return {"media": out, "errors": all_errors}
+
+
+# ================================================================ #987 comments
+
+async def comment_inbox(media_limit: int = 25) -> dict:
+    username = (get_setting("username") or "").lower()
+    async with IG() as ig:
+        media = await ig.paged(f"{ig.user_id}/media", media_limit,
+                               fields="id,caption,permalink,thumbnail_url,media_url,media_type,comments_count,timestamp")
+        comments = []
+        for m in media:
+            if not m.get("comments_count"):
+                continue
+            for c in await ig.paged(f"{m['id']}/comments", 100,
+                                    fields="id,text,username,timestamp,like_count,hidden,"
+                                           "replies{id,text,username,timestamp}"):
+                if (c.get("username") or "").lower() == username:
+                    continue  # your own top-level comment
+                replies = (c.get("replies") or {}).get("data", [])
+                comments.append({
+                    **c,
+                    "replies": sorted(replies, key=lambda r: r.get("timestamp", "")),
+                    "answered": any((r.get("username") or "").lower() == username for r in replies),
+                    "media": {k: m.get(k) for k in ("id", "permalink", "thumbnail_url", "media_url", "media_type")}
+                             | {"caption": (m.get("caption") or "")[:80]},
+                })
+    with connect() as conn:
+        handled = {r["comment_id"] for r in conn.execute("SELECT comment_id FROM comment_state WHERE handled = 1")}
+    for c in comments:
+        c["handled"] = c["id"] in handled
+    comments.sort(key=lambda c: c.get("timestamp", ""), reverse=True)
+    return {"comments": comments}
+
+
+async def reply_to_comment(comment_id: str, message: str) -> dict:
+    async with IG() as ig:
+        res = await ig.post(f"{comment_id}/replies", message=message)
+    mark_comment(comment_id, True)
+    return res
+
+
+async def hide_comment(comment_id: str, hide: bool) -> dict:
+    async with IG() as ig:
+        return await ig.post(comment_id, hide=str(hide).lower())
+
+
+async def delete_comment(comment_id: str) -> dict:
+    async with IG() as ig:
+        return await ig.delete(comment_id)
+
+
+def mark_comment(comment_id: str, handled: bool) -> None:
+    with connect() as conn:
+        conn.execute("INSERT INTO comment_state (comment_id, handled) VALUES (?, ?) "
+                     "ON CONFLICT(comment_id) DO UPDATE SET handled = excluded.handled",
+                     (comment_id, int(handled)))
+
+
+# ================================================================ #988 publishing
+
+VIDEO_EXT = (".mp4", ".mov", ".m4v")
+
+
+def _is_video(url: str) -> bool:
+    return url.lower().split("?")[0].endswith(VIDEO_EXT)
+
+
+async def _wait_finished(ig: IG, container_id: str, timeout: float = 180) -> None:
+    deadline = asyncio.get_running_loop().time() + timeout
+    while True:
+        st = await ig.get(container_id, fields="status_code,status")
+        code = st.get("status_code")
+        if code in ("FINISHED", "PUBLISHED"):
+            return
+        if code in ("ERROR", "EXPIRED"):
+            raise IGError(f"Media processing {code.lower()}: {st.get('status', '')}")
+        if asyncio.get_running_loop().time() > deadline:
+            raise IGError("Timed out waiting for Instagram to process the media.")
+        await asyncio.sleep(5)
+
+
+async def _create_container(ig: IG, post: dict) -> str:
+    urls = json.loads(post["media_urls"])
+    caption = post.get("caption") or ""
+    kind = post["kind"]
+    uid = ig.user_id
+    if kind == "IMAGE":
+        return (await ig.post(f"{uid}/media", image_url=urls[0], caption=caption))["id"]
+    if kind == "REELS":
+        params = {"media_type": "REELS", "video_url": urls[0], "caption": caption,
+                  "share_to_feed": str(bool(post.get("share_to_feed"))).lower()}
+        if post.get("trial"):
+            # Trial reels: shown to non-followers first. MANUAL = you choose whether to share
+            # with followers; SS_PERFORMANCE = Instagram shares it if it performs well.
+            params["trial_params"] = json.dumps({"graduation_strategy": post.get("graduation") or "MANUAL"})
+        return (await ig.post(f"{uid}/media", **params))["id"]
+    if kind == "STORIES":
+        key = "video_url" if _is_video(urls[0]) else "image_url"
+        return (await ig.post(f"{uid}/media", media_type="STORIES", **{key: urls[0]}))["id"]
+    if kind == "CAROUSEL":
+        children = []
+        for u in urls:
+            params = {"is_carousel_item": "true"}
+            params.update({"media_type": "VIDEO", "video_url": u} if _is_video(u) else {"image_url": u})
+            cid = (await ig.post(f"{uid}/media", **params))["id"]
+            if _is_video(u):
+                await _wait_finished(ig, cid)
+            children.append(cid)
+        return (await ig.post(f"{uid}/media", media_type="CAROUSEL", children=",".join(children),
+                              caption=caption))["id"]
+    raise IGError(f"Unknown post type {kind}")
+
+
+def _set_post(pid: int, **cols) -> None:
+    with connect() as conn:
+        sets = ", ".join(f"{k} = ?" for k in cols)
+        conn.execute(f"UPDATE scheduled_posts SET {sets} WHERE id = ?", (*cols.values(), pid))
+
+
+async def process_scheduled_posts() -> int:
+    """Advance due posts one step. Called by the scheduler loop; never blocks for long."""
+    now = _utcnow().isoformat(timespec="seconds")
+    with connect() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM scheduled_posts WHERE (status = 'scheduled' AND publish_at <= ?) "
+            "OR status = 'publishing' ORDER BY publish_at", (now,))]
+    if not rows:
+        return 0
+    done = 0
+    async with IG() as ig:
+        for post in rows:
+            try:
+                if post["status"] == "scheduled":
+                    cid = await _create_container(ig, post)
+                    _set_post(post["id"], status="publishing", container_id=cid, error=None)
+                    post["container_id"] = cid
+                st = await ig.get(post["container_id"], fields="status_code,status")
+                code = st.get("status_code")
+                if code in ("ERROR", "EXPIRED"):
+                    raise IGError(f"Media processing {code.lower()}: {st.get('status', '')}")
+                if code != "FINISHED":
+                    continue  # video still processing: check again next tick
+                media_id = (await ig.post(f"{ig.user_id}/media_publish", creation_id=post["container_id"]))["id"]
+                info = await ig.get(media_id, fields="permalink")
+                _set_post(post["id"], status="published", media_id=media_id, permalink=info.get("permalink"))
+                done += 1
+            except IGError as exc:
+                log.warning("post %s failed: %s", post["id"], exc)
+                _set_post(post["id"], status="failed", error=str(exc))
+    return done
+
+
+async def publishing_limit() -> dict:
+    async with IG() as ig:
+        data = await ig.get(f"{ig.user_id}/content_publishing_limit", fields="quota_usage,config")
+    d = (data.get("data") or [{}])[0]
+    return {"used": d.get("quota_usage"), "total": (d.get("config") or {}).get("quota_total")}
+
+
+# ================================================================ scheduler
+
+_wake = asyncio.Event()
+
+
+def wake_scheduler() -> None:
+    _wake.set()
+
+
+async def scheduler_loop(interval: int = 30) -> None:
+    last_refresh_check = None
+    while True:
+        try:
+            now = _utcnow()
+            if last_refresh_check is None or now - last_refresh_check > timedelta(hours=1):
+                last_refresh_check = now
+                try:
+                    if await refresh_token_if_needed():
+                        log.info("access token refreshed")
+                except IGError as exc:
+                    log.warning("token refresh failed: %s", exc)
+            if get_setting("access_token"):
+                if get_setting("last_daily_sync_day") != now.date().isoformat():
+                    # Mark the day first so a failing sync isn't retried every tick.
+                    set_settings(last_daily_sync_day=now.date().isoformat())
+                    try:
+                        await sync_account()
+                    except IGError as exc:
+                        log.warning("daily sync failed: %s", exc)
+                        set_settings(last_account_sync_errors=json.dumps({"sync": str(exc)}))
+                await process_scheduled_posts()
+        except NotConnected:
+            pass
+        except Exception:  # keep the loop alive whatever happens
+            log.exception("scheduler tick failed")
+        _wake.clear()
+        try:
+            await asyncio.wait_for(_wake.wait(), timeout=interval)
+        except asyncio.TimeoutError:
+            pass
