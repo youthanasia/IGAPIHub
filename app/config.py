@@ -15,6 +15,13 @@ def _get(name: str, default: str = "") -> str:
 
 IG_APP_ID = _get("IG_APP_ID")
 IG_APP_SECRET = _get("IG_APP_SECRET")
+# Common mix-ups: an access token pasted as the secret, or the Instagram account id as the app id.
+if IG_APP_SECRET.startswith(("EAA", "IG")) or len(IG_APP_SECRET) > 64:
+    print("WARNING: IG_APP_SECRET in .env looks like an access token. Use the App secret from "
+          "App settings -> Basic, and paste access tokens in the dashboard's Settings instead.")
+if IG_APP_ID.startswith("1784"):
+    print("WARNING: IG_APP_ID in .env looks like an Instagram account id. Use the App ID from "
+          "App settings -> Basic.")
 # Must exactly match a redirect URI configured in the Meta app (Instagram Login requires HTTPS,
 # e.g. a VS Code dev tunnel URL + /auth/callback). Optional: you can paste a token instead.
 IG_REDIRECT_URI = _get("IG_REDIRECT_URI")
