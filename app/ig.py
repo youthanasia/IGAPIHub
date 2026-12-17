@@ -169,13 +169,26 @@ async def _identify(http: httpx.AsyncClient, token: str, account_id: str = "") -
 
 async def _facebook_expiry(http: httpx.AsyncClient, token: str) -> int | None:
     """Unix expiry of a Facebook-API token: 0 = never expires, None = unknown."""
-    app_token = f"{config.IG_APP_ID}|{config.IG_APP_SECRET}" if config.IG_APP_ID and config.IG_APP_SECRET else token
     try:
-        data = _raise_for(await http.get(f"{config.FB_GRAPH_BASE}/{config.GRAPH_VERSION}/debug_token",
-                                         params={"input_token": token, "access_token": app_token}))
+        data, _ = await _debug_token(http, token)
         return int((data.get("data") or {}).get("expires_at", 0))
     except (IGError, ValueError):
         return None
+
+
+async def _debug_token(http: httpx.AsyncClient, token: str) -> tuple[dict, str | None]:
+    """Ask Meta about a token. Uses the app's ID|secret when set, falling back to the token itself
+    (e.g. when .env holds the Instagram app ID rather than the main App ID). Returns the
+    response and any error from the app credentials."""
+    url = f"{config.FB_GRAPH_BASE}/{config.GRAPH_VERSION}/debug_token"
+    app_error = None
+    if config.IG_APP_ID and config.IG_APP_SECRET:
+        try:
+            return _raise_for(await http.get(url, params={
+                "input_token": token, "access_token": f"{config.IG_APP_ID}|{config.IG_APP_SECRET}"})), None
+        except IGError as exc:
+            app_error = str(exc)
+    return _raise_for(await http.get(url, params={"input_token": token, "access_token": token})), app_error
 
 
 async def _exchange(http: httpx.AsyncClient, host: str, token: str) -> tuple[str, int | None] | None:
@@ -279,12 +292,10 @@ async def token_info() -> dict:
         raise NotConnected("Not connected.")
     if get_setting("graph_host") != "facebook":
         return {"supported": False}
-    app_token = f"{config.IG_APP_ID}|{config.IG_APP_SECRET}" if config.IG_APP_ID and config.IG_APP_SECRET else token
     async with httpx.AsyncClient(timeout=30) as http:
-        data = _raise_for(await http.get(f"{config.FB_GRAPH_BASE}/{config.GRAPH_VERSION}/debug_token",
-                                         params={"input_token": token, "access_token": app_token}))
+        data, app_error = await _debug_token(http, token)
     d = data.get("data") or {}
-    return {"supported": True, "valid": d.get("is_valid"), "type": d.get("type"),
+    return {"supported": True, "app_credentials_error": app_error, "valid": d.get("is_valid"), "type": d.get("type"),
             "scopes": sorted(d.get("scopes") or []), "expires_at": d.get("expires_at"),
             "granular_scopes": d.get("granular_scopes") or []}
 

@@ -332,8 +332,17 @@ async function loadSettings() {
     box.className = "token-info";
     box.innerHTML = `<p class="hint">Permissions on this token: ${t.scopes.map(esc).join(", ") || "none reported"}</p>` +
       (missing.length ? `<p class="msg error">Missing: ${missing.join(", ")}. Generate a new token in the Meta app (after adding these) and paste it here.</p>` : "");
+    if (t.app_credentials_error) {
+      box.innerHTML += `<p class="msg error">The IG_APP_ID / IG_APP_SECRET in .env were rejected (${esc(t.app_credentials_error)}).
+        Use the App ID and App secret from App settings → Basic in the Meta app, then restart.</p>`;
+    }
     $("#st-status").appendChild(box);
-  }).catch((e) => console.warn("token info", e));
+  }).catch((e) => {
+    const box = document.createElement("p");
+    box.className = "msg error";
+    box.textContent = `Couldn't check this token's permissions: ${e.message}`;
+    $("#st-status").appendChild(box);
+  });
   if ($("#st-refresh")) $("#st-refresh").onclick = async () => {
     try { await api("/api/ig/token/refresh", { method: "POST" }); loadSettings(); } catch (e) { alert(e.message); }
   };
