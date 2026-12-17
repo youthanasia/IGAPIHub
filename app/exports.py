@@ -92,16 +92,27 @@ def _parse_date(text: str) -> int | None:
 
 
 def _usernames_from_markup(text: str) -> list[tuple[str, int | None]]:
-    """HTML/XML export: each account is a profile link, usually followed by the date it happened."""
-    found: dict[str, int | None] = {}
-    matches = list(PROFILE_LINK_RE.finditer(text))
-    for i, m in enumerate(matches):
+    """HTML/XML export: each account is a profile link, followed by the date it happened.
+
+    The same profile URL often appears twice in a row (as href and as the link text), so
+    consecutive matches for one username are merged before looking for the date after them.
+    """
+    groups: list[tuple[str, int]] = []   # (username, end of its last link)
+    for m in PROFILE_LINK_RE.finditer(text):
         name = m.group(1).lower().rstrip(".")
-        if not name or name in NOT_USERNAMES or name in found:
+        if not name or name in NOT_USERNAMES:
             continue
-        # look for a date between this link and the next one
-        stop = matches[i + 1].start() if i + 1 < len(matches) else m.end() + 400
-        d = DATE_RE.search(re.sub(r"<[^>]+>", " ", text[m.end():stop]))
+        if groups and groups[-1][0] == name:
+            groups[-1] = (name, m.end())
+        else:
+            groups.append((name, m.end()))
+    starts = [m.start() for m in PROFILE_LINK_RE.finditer(text)]
+    found: dict[str, int | None] = {}
+    for i, (name, end) in enumerate(groups):
+        if name in found:
+            continue
+        nxt = next((st for st in starts if st > end), end + 400)
+        d = DATE_RE.search(re.sub(r"<[^>]+>", " ", text[end:nxt]))
         found[name] = _parse_date(d.group(1)) if d else None
     return list(found.items())
 
@@ -112,7 +123,11 @@ def parse_export(zip_bytes: bytes) -> ParsedExport:
     except zipfile.BadZipFile as exc:
         raise ExportError("That file isn't a valid zip. Upload the zip Instagram emailed you.") from exc
 
-    names = archive.namelist()
+    # Exports also hold Threads followers/following (your_instagram_activity/threads/...):
+    # use only the Instagram ones.
+    names = [n for n in archive.namelist() if "threads/" not in n.lower()]
+    preferred = [n for n in names if "followers_and_following/" in n.lower()]
+    names = preferred or names
     follower_files = [n for n in names if FOLLOWERS_RE.search(n)]
     following_files = [n for n in names if FOLLOWING_RE.search(n)]
 

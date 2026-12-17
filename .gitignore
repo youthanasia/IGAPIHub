@@ -2,3 +2,7 @@
 data/
 __pycache__/
 .env
+
+# Instagram data exports (personal data)
+*.zip
+instagram-*/
