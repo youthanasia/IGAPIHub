@@ -15,6 +15,8 @@
       <button class="tab" data-tab="comments">Comments</button>
       <button class="tab" data-tab="publish">Publish</button>
       <button class="tab" data-tab="changes">Follower changes</button>
+      <button class="tab" data-tab="nfb">Not following back</button>
+      <button class="tab" data-tab="fans">True fans</button>
       <button class="tab" data-tab="outreach">Outreach</button>
       <button class="tab" data-tab="settings">Settings</button>
     </nav>
@@ -62,6 +64,16 @@
         <div id="an-retention"></div>
       </div>
 
+      <div class="card">
+        <h2>Snapshots</h2>
+        <table id="snapshots"><thead><tr>
+          <th>Uploaded</th><th>Label</th><th>Followers</th><th>Following</th><th></th>
+        </tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+
+    <!-- ======================= NOT FOLLOWING BACK ======================= -->
+    <section id="tab-nfb" class="panel">
       <div class="card" id="nfb-card">
         <div class="row between">
           <h2>Not following you back <span id="nfb-count" class="hint"></span></h2>
@@ -85,9 +97,11 @@
           older than 2 days won't. Unfollow in small batches (a few dozen a day) to avoid action blocks.</p>
         <p id="nfb-msg" class="msg"></p>
         <table id="nfb-table"><thead><tr><th>Account</th><th>You followed</th><th class="num">Followers</th><th class="num">Following</th><th>Name</th></tr></thead><tbody></tbody></table>
-        <button id="nfb-more" class="more" hidden></button>
       </div>
+    </section>
 
+    <!-- ========================== TRUE FANS ============================ -->
+    <section id="tab-fans" class="panel">
       <div class="card" id="fans-card">
         <div class="row between">
           <h2>True fans: follow you, you don't follow back <span id="fans-count" class="hint"></span></h2>
@@ -104,14 +118,6 @@
           drop off if you don't follow them. Following back the ones you value (and replying to their comments) is a good way to keep them.</p>
         <p id="fans-msg" class="msg"></p>
         <table id="fans-table"><thead><tr><th>Account</th><th>Followed you</th><th class="num">Followers</th><th class="num">Following</th><th>Name</th></tr></thead><tbody></tbody></table>
-        <button id="fans-more" class="more" hidden></button>
-      </div>
-
-      <div class="card">
-        <h2>Snapshots</h2>
-        <table id="snapshots"><thead><tr>
-          <th>Uploaded</th><th>Label</th><th>Followers</th><th>Following</th><th></th>
-        </tr></thead><tbody></tbody></table>
       </div>
     </section>
 

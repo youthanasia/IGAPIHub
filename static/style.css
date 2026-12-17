@@ -116,4 +116,3 @@ tr.excluded td { opacity: .45; }
 
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; margin-top: 8px; }
 h3.sub { font-size: 13px; font-weight: 600; margin: 0 0 6px; color: var(--muted); }
-button.more { margin-top: 10px; }
