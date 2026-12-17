@@ -424,6 +424,9 @@ HASHTAG_CACHE_MINUTES = 7 * 24 * 60
 HASHTAG_WEEKLY_LIMIT = 30          # Meta: 30 unique hashtags per account in a rolling 7 days
 HASHTAG_MEDIA_FIELDS = "id,media_type,like_count,comments_count,timestamp,permalink"
 RATE_LIMIT_CODES = (4, 17, 32, 613)
+PCA_MESSAGE = ("Instagram blocks hashtag search for this app until Meta reviews it (the 'Instagram Public Content "
+               "Access' feature needs App Review and business verification). Use 'Hashtags used by bigger pages' "
+               "and the hashtag test instead: they work without it.")
 
 
 def _tags(caption: str | None) -> list[str]:
@@ -470,7 +473,13 @@ async def hashtag_research(tag: str, refresh: bool = False) -> dict:
             raise ValueError(f"Instagram allows {HASHTAG_WEEKLY_LIMIT} different hashtags a week and you've used them all. "
                              f"The oldest frees up on {min(used.values())[:10]} + 7 days.")
         async with IG() as ig:
-            found = await ig.get("ig_hashtag_search", user_id=ig.user_id, q=tag)
+            try:
+                found = await ig.get("ig_hashtag_search", user_id=ig.user_id, q=tag)
+            except IGError as exc:
+                if "Public Content Access" in str(exc):
+                    set_settings(hashtag_search_blocked=_utcnow().isoformat(timespec="seconds"))
+                    raise ValueError(PCA_MESSAGE) from exc
+                raise
             if not found.get("data"):
                 raise ValueError(f"Instagram doesn't know #{tag}.")
             hid = found["data"][0]["id"]
@@ -496,7 +505,8 @@ def researched_hashtags() -> dict:
     with connect() as conn:
         rows = conn.execute("SELECT data, fetched_at FROM api_cache WHERE key LIKE 'hashtag:%' ORDER BY fetched_at DESC").fetchall()
     return {"items": [{**json.loads(r["data"]), "fetched_at": r["fetched_at"]} for r in rows],
-            "quota_used": len(_hashtag_quota()), "quota": HASHTAG_WEEKLY_LIMIT}
+            "quota_used": len(_hashtag_quota()), "quota": HASHTAG_WEEKLY_LIMIT,
+            "blocked": PCA_MESSAGE if get_setting("hashtag_search_blocked") else None}
 
 
 # ---------------------------------------------------------------- what hashtags other pages use

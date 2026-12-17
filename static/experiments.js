@@ -234,6 +234,7 @@ async function loadResearched() {
   const r = await api("/api/ig/hashtags");
   researched = r.items;
   $("#hr-quota").textContent = `${r.quota_used} of ${r.quota} hashtag lookups used this week`;
+  if (r.blocked && !$("#hr-msg").textContent) { $("#hr-msg").className = "msg error"; $("#hr-msg").textContent = r.blocked; }
   renderResearched();
 }
 
