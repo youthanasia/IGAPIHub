@@ -25,6 +25,7 @@ def _wrap(exc: Exception) -> HTTPException:
 
 class TokenIn(BaseModel):
     token: str
+    account_id: str = ""   # Instagram account id, when it can't be found automatically
 
 
 @router.get("/api/ig/status")
@@ -35,9 +36,9 @@ def status():
 @router.post("/api/ig/token")
 async def set_token(body: TokenIn):
     try:
-        username = await ig.save_token(body.token)
+        username = await ig.save_token(body.token, body.account_id)
     except ig.IGError as exc:
-        raise HTTPException(400, f"Token rejected by Instagram: {exc}")
+        raise HTTPException(400, f"Couldn't connect: {exc}")
     services.wake_scheduler()
     return {"username": username}
 

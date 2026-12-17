@@ -95,40 +95,75 @@ def _host_base(host: str | None) -> str:
     return config.FB_GRAPH_BASE if host == "facebook" else config.GRAPH_BASE
 
 
-async def _identify(http: httpx.AsyncClient, token: str) -> dict:
+async def _identify(http: httpx.AsyncClient, token: str, account_id: str = "") -> dict:
     """Work out which API the token is for and which Instagram account it controls.
 
     1. Instagram Login token (graph.instagram.com) - older apps.
-    2. Token for the Instagram account on graph.facebook.com (Unified login).
-    3. Facebook user token: find the Instagram account linked to one of their Pages.
+    2. Facebook Graph API token (Unified login), trying in turn: an account id given by the user,
+       the token's own "me" (when it is the Instagram account), Instagram accounts in the user's
+       business portfolios, and Instagram accounts linked to their Facebook Pages.
     """
     errors = []
-    try:
-        me = _raise_for(await http.get(f"{config.GRAPH_BASE}/{config.GRAPH_VERSION}/me", params={
-            "fields": "user_id,username,account_type", "access_token": token}))
-        return {"host": "instagram", "user_id": me.get("user_id") or me.get("id"),
-                "username": me.get("username"), "account_type": me.get("account_type")}
-    except IGError as exc:
-        errors.append(f"Instagram API: {exc}")
+    if not account_id:
+        try:
+            me = _raise_for(await http.get(f"{config.GRAPH_BASE}/{config.GRAPH_VERSION}/me", params={
+                "fields": "user_id,username,account_type", "access_token": token}))
+            return {"host": "instagram", "user_id": me.get("user_id") or me.get("id"),
+                    "username": me.get("username"), "account_type": me.get("account_type")}
+        except IGError as exc:
+            errors.append(f"Instagram API: {exc}")
 
     fb = f"{config.FB_GRAPH_BASE}/{config.GRAPH_VERSION}"
+
+    async def fb_get(path, **params):
+        return _raise_for(await http.get(f"{fb}/{path}", params={**params, "access_token": token}))
+
+    async def as_ig_account(ig_id: str, how: str) -> dict | None:
+        try:
+            acct = await fb_get(ig_id, fields="id,username")
+        except IGError as exc:
+            errors.append(f"Facebook API ({how}): {exc}")
+            return None
+        if acct.get("username"):
+            return {"host": "facebook", "user_id": acct["id"], "username": acct["username"],
+                    "account_type": "PROFESSIONAL"}
+        return None
+
+    if account_id:
+        found = await as_ig_account(account_id.strip(), "account id")
+        if found:
+            return found
+        raise IGError("; ".join(errors) or "That account id isn't an Instagram account this token can access.")
+
+    me_id = None
     try:
-        me = _raise_for(await http.get(f"{fb}/me", params={"fields": "id,username", "access_token": token}))
-        if me.get("username"):
-            return {"host": "facebook", "user_id": me["id"], "username": me["username"], "account_type": "PROFESSIONAL"}
-    except IGError:
-        pass  # a Facebook user has no username field: fall through to Pages
-    try:
-        pages = _raise_for(await http.get(f"{fb}/me/accounts", params={
-            "fields": "name,instagram_business_account{id,username}", "access_token": token}))
-        for page in pages.get("data", []):
-            iga = page.get("instagram_business_account")
-            if iga:
-                return {"host": "facebook", "user_id": iga["id"], "username": iga.get("username"),
-                        "account_type": f"PROFESSIONAL (via Page {page.get('name')})"}
-        errors.append("Facebook API: token works, but no Instagram professional account was found for it")
+        me = await fb_get("me", fields="id")
+        me_id = me.get("id")
     except IGError as exc:
         errors.append(f"Facebook API: {exc}")
+    if me_id:
+        found = await as_ig_account(me_id, "token owner")
+        if found:
+            return found
+        errors.pop()  # expected to fail for a Facebook user; not worth reporting
+
+    for path, fields, key in (
+        ("me/businesses", "name,owned_instagram_accounts{id,username},instagram_business_accounts{id,username}", None),
+        ("me/accounts", "name,instagram_business_account{id,username}", "instagram_business_account"),
+    ):
+        try:
+            for item in (await fb_get(path, fields=fields)).get("data", []):
+                candidates = [item[key]] if key and item.get(key) else [
+                    a for k in ("owned_instagram_accounts", "instagram_business_accounts")
+                    for a in (item.get(k) or {}).get("data", [])]
+                for a in candidates:
+                    if a.get("id"):
+                        return {"host": "facebook", "user_id": a["id"], "username": a.get("username"),
+                                "account_type": f"PROFESSIONAL (via {item.get('name')})"}
+        except IGError:
+            pass  # permission not granted for this lookup: try the next one
+    errors.append("Facebook API: token works, but the Instagram account couldn't be found automatically. "
+                  "Enter the Instagram account ID (the number under your username on the Meta token page) and save again")
     raise IGError("; ".join(errors))
 
 
@@ -162,11 +197,11 @@ async def _exchange(http: httpx.AsyncClient, host: str, token: str) -> tuple[str
         return None  # already long-lived, or exchange not allowed: keep the token as given
 
 
-async def save_token(token: str) -> str:
+async def save_token(token: str, account_id: str = "") -> str:
     """Store a pasted or OAuth token, whichever API it belongs to."""
     token = "".join(token.split()).strip("\"'")  # drop stray spaces/newlines/quotes from copying
     async with httpx.AsyncClient(timeout=30) as http:
-        who = await _identify(http, token)
+        who = await _identify(http, token, account_id)
         host = who["host"]
         expires_at: datetime | None
         never = False

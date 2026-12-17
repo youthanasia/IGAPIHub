@@ -337,9 +337,9 @@ $("#st-token-form").addEventListener("submit", async (e) => {
   const msg = $("#st-msg");
   msg.className = "msg"; msg.textContent = "Checking with Instagram…";
   try {
-    const r = await api("/api/ig/token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: $("#st-token").value }) });
+    const r = await api("/api/ig/token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: $("#st-token").value, account_id: $("#st-account").value.trim() }) });
     msg.className = "msg ok"; msg.textContent = `Connected as @${r.username}.`;
-    $("#st-token").value = "";
+    $("#st-token").value = ""; $("#st-account").value = "";
     loaded.clear(); loaded.add("settings");
     loadSettings();
   } catch (err) { msg.className = "msg error"; msg.textContent = err.message; }
