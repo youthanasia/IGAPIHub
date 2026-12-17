@@ -16,11 +16,12 @@ const Charts = (() => {
   }
 
   function niceTicks(min, max, count = 4) {
-    if (min === max) { max = min + 1; }
+    if (min === max) { min -= 2; max += 2; }
     const span = max - min;
     const step0 = span / count;
     const mag = 10 ** Math.floor(Math.log10(step0));
-    const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= count) || 10 * mag;
+    // Counts are whole numbers: never use fractional steps.
+    const step = Math.max(1, [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= count) || 10 * mag);
     const lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step;
     const ticks = [];
     for (let t = lo; t <= hi + step / 2; t += step) ticks.push(Math.round(t * 1e6) / 1e6);

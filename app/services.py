@@ -61,6 +61,8 @@ async def sync_account(backfill_days: int = 30) -> dict:
                     series[metric] = {_day_from_end_time(v["end_time"]): v.get("value") for v in m.get("values", [])}
             except IGError as exc:
                 errors[metric] = str(exc)
+                if exc.code in PERMISSION_CODES:
+                    break
 
         # Total-value metrics need one call per day. Only fetch days we don't have yet
         # (plus the last 2, which Meta may still be updating).
@@ -69,6 +71,10 @@ async def sync_account(backfill_days: int = 30) -> dict:
                 "SELECT day FROM account_daily WHERE new_follows IS NOT NULL OR views IS NOT NULL")}
         per_day: dict[str, dict] = {}
         for back in range(1, backfill_days + 1):
+            if any(k in errors for k in ("follower_count", "reach")) and \
+                    "#10" in (errors.get("follower_count", "") + errors.get("reach", "")):
+                errors["follows_and_unfollows"] = errors["views"] = "skipped: no insights permission"
+                break
             d = today - timedelta(days=back)
             if d.isoformat() in have and back > 2:
                 continue
@@ -100,6 +106,8 @@ async def sync_account(backfill_days: int = 30) -> dict:
                     row["views"] = (m.get("total_value") or {}).get("value")
             except IGError as exc:
                 errors["views"] = str(exc)
+                if exc.code in PERMISSION_CODES:
+                    break
 
     with connect() as conn:
         _upsert_day(conn, today.isoformat(), followers=me.get("followers_count"),
@@ -110,6 +118,8 @@ async def sync_account(backfill_days: int = 30) -> dict:
                         net_change=series.get("follower_count", {}).get(d),
                         reach=series.get("reach", {}).get(d),
                         **per_day.get(d, {}))
+    if any("#10" in e for e in errors.values()):
+        errors = {"insights": _permission_hint(IGError(next(e for e in errors.values() if "#10" in e)))}
     set_settings(last_account_sync=_utcnow().isoformat(timespec="seconds"),
                  last_account_sync_errors=json.dumps(errors) if errors else None)
     return {"followers": me.get("followers_count"), "errors": errors}
@@ -140,6 +150,17 @@ METRICS = {
 }
 _unsupported: dict[str, set[str]] = {}
 CACHE_HOURS = 6
+PERMISSION_CODES = {10, 200, 190}  # no permission / not authorised / bad token: retrying won't help
+
+
+class InsightsDenied(IGError):
+    pass
+
+
+def _permission_hint(exc: IGError) -> str:
+    return (f"{exc}. The token doesn't include the insights permission: in the Meta app add "
+            "instagram_manage_insights (and instagram_business_manage_insights) under Permissions and "
+            "features, include it in the Unified login configuration, then generate a new token.")
 
 
 async def _media_insights(ig: IG, media: dict) -> tuple[dict, dict]:
@@ -154,11 +175,15 @@ async def _media_insights(ig: IG, media: dict) -> tuple[dict, dict]:
 
     try:
         take(await ig.get(f"{media['id']}/insights", metric=",".join(wanted)))
-    except IGError:
+    except IGError as exc:
+        if exc.code in PERMISSION_CODES:
+            raise InsightsDenied(_permission_hint(exc), exc.code) from exc
         for metric in wanted:  # find out which metric(s) Meta rejected
             try:
                 take(await ig.get(f"{media['id']}/insights", metric=metric))
             except IGError as exc:
+                if exc.code in PERMISSION_CODES:
+                    raise InsightsDenied(_permission_hint(exc), exc.code) from exc
                 errors[metric] = str(exc)
                 if exc.code == 100:  # invalid parameter = metric not available for this type
                     _unsupported.setdefault(ptype, set()).add(metric)
@@ -173,18 +198,28 @@ async def content_ranking(limit: int = 50, refresh: bool = False) -> dict:
                 "SELECT * FROM media_cache")}
         stale_before = (_utcnow() - timedelta(hours=CACHE_HOURS)).strftime("%Y-%m-%d %H:%M:%S")
         out, all_errors = [], {}
+        denied = False
         for m in media:
             cached = cache.get(m["id"])
-            if cached and not refresh and cached[1] > stale_before:
-                insights = cached[0].get("insights", {})
+            if cached and not refresh and cached[1] > stale_before and cached[0].get("insights"):
+                insights = cached[0]["insights"]
+            elif denied:
+                insights = {}  # no permission: don't spend calls on the remaining posts
             else:
-                insights, errs = await _media_insights(ig, m)
-                all_errors.update(errs)
-                with connect() as conn:
-                    conn.execute(
-                        "INSERT INTO media_cache (media_id, data) VALUES (?, ?) ON CONFLICT(media_id) "
-                        "DO UPDATE SET data = excluded.data, fetched_at = datetime('now')",
-                        (m["id"], json.dumps({"insights": insights})))
+                try:
+                    insights, errs = await _media_insights(ig, m)
+                    all_errors.update(errs)
+                except InsightsDenied as exc:
+                    denied, insights = True, {}
+                    all_errors["insights"] = str(exc)
+                if insights:  # failures aren't cached, so they're retried next time
+                    with connect() as conn:
+                        conn.execute(
+                            "INSERT INTO media_cache (media_id, data) VALUES (?, ?) ON CONFLICT(media_id) "
+                            "DO UPDATE SET data = excluded.data, fetched_at = datetime('now')",
+                            (m["id"], json.dumps({"insights": insights})))
+            # Likes and comment counts come with the post itself: show them even without insights.
+            insights = {"likes": m.get("like_count"), "comments": m.get("comments_count"), **insights}
             reach = insights.get("reach") or 0
             interactions = insights.get("total_interactions")
             if interactions is None:

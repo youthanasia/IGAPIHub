@@ -74,7 +74,7 @@ function renderOverview() {
     stat(`Reach (${range}d)`, n(sum("reach")), "sum of daily reach");
   $("#ov-synced").textContent = `Last sync: ${ago(igHistory.last_sync)}`;
   const errs = Object.entries(igHistory.errors || {});
-  $("#ov-errors").textContent = errs.length ? "Some metrics unavailable: " + errs.map(([k, v]) => `${k} (${v})`).join("; ") : "";
+  $("#ov-errors").textContent = igHistory.errors?.insights || (errs.length ? "Some metrics unavailable: " + errs.map(([k, v]) => `${k} (${v})`).join("; ") : "");
 
   Charts.line($("#chart-followers"), rows, { key: "followers", label: "Followers", estimatedKey: "estimated" });
   Charts.diverging($("#chart-follows"), past, { upKey: "new_follows", upLabel: "Follows", downKey: "unfollows", downLabel: "Unfollows" });
@@ -112,6 +112,8 @@ async function loadContent(refresh = false) {
     const data = await api(`/api/ig/media?limit=50${refresh ? "&refresh=true" : ""}`);
     media = data.media;
     $("#ct-msg").textContent = `${media.length} posts`;
+    const errs = Object.values(data.errors || {});
+    $("#ct-errors").textContent = data.errors?.insights || (errs.length ? "Some metrics unavailable: " + [...new Set(errs)].slice(0, 3).join("; ") : "");
     renderContent();
   } catch (e) { $("#ct-msg").textContent = e.message; }
 }
