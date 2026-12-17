@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS outreach (
 CREATE INDEX IF NOT EXISTS idx_outreach_username ON outreach(username);
 
 -- key/value store: access token, token expiry, account id, etc.
+-- last answer from the Graph API for a few lists, so opening a tab doesn't call Instagram again
+CREATE TABLE IF NOT EXISTS api_cache (
+    key        TEXT PRIMARY KEY,
+    data       TEXT NOT NULL,
+    fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT

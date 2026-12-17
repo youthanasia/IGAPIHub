@@ -149,6 +149,38 @@ METRICS = {
     "STORY": ["reach", "views", "replies", "shares", "follows", "profile_visits", "total_interactions"],
 }
 _unsupported: dict[str, set[str]] = {}
+
+# ---------------------------------------------------------------- response cache
+
+MEDIA_LIST_CACHE_MINUTES = 60
+COMMENTS_CACHE_MINUTES = 30
+
+
+def _cache_get(key: str, max_minutes: int):
+    """Cached data and its age in minutes, or (None, None) if missing or too old."""
+    with connect() as conn:
+        row = conn.execute("SELECT data, fetched_at FROM api_cache WHERE key = ?", (key,)).fetchone()
+    if not row:
+        return None, None
+    fetched = datetime.fromisoformat(row["fetched_at"]).replace(tzinfo=timezone.utc)
+    age = (_utcnow() - fetched).total_seconds() / 60
+    return (json.loads(row["data"]), age) if age <= max_minutes else (None, None)
+
+
+def _cache_put(key: str, data) -> None:
+    with connect() as conn:
+        conn.execute("INSERT INTO api_cache (key, data) VALUES (?, ?) ON CONFLICT(key) "
+                     "DO UPDATE SET data = excluded.data, fetched_at = datetime('now')", (key, json.dumps(data)))
+
+
+def _cache_drop(prefix: str) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM api_cache WHERE key LIKE ?", (prefix + "%",))
+
+
+def _fetched_at(age_minutes: float | None) -> str:
+    return (_utcnow() - timedelta(minutes=age_minutes or 0)).isoformat()
+
 CACHE_HOURS = 6
 PERMISSION_CODES = {10, 200, 190}  # no permission / not authorised / bad token: retrying won't help
 
@@ -192,7 +224,11 @@ async def _media_insights(ig: IG, media: dict) -> tuple[dict, dict]:
 
 async def content_ranking(limit: int = 50, refresh: bool = False) -> dict:
     async with IG() as ig:
-        media = await ig.paged(f"{ig.user_id}/media", limit, fields=MEDIA_FIELDS)
+        key = f"media:{limit}"
+        media, age = (None, None) if refresh else _cache_get(key, MEDIA_LIST_CACHE_MINUTES)
+        if media is None:
+            media, age = await ig.paged(f"{ig.user_id}/media", limit, fields=MEDIA_FIELDS), 0
+            _cache_put(key, media)
         with connect() as conn:
             cache = {r["media_id"]: (json.loads(r["data"]), r["fetched_at"]) for r in conn.execute(
                 "SELECT * FROM media_cache")}
@@ -236,7 +272,7 @@ async def content_ranking(limit: int = 50, refresh: bool = False) -> dict:
                 "follows_per_1k": round(1000 * insights["follows"] / reach, 2)
                     if reach and insights.get("follows") is not None else None,
             })
-    return {"media": out, "errors": all_errors}
+    return {"media": out, "errors": all_errors, "fetched_at": _fetched_at(age)}
 
 
 # ---------------------------------------------------------------- same-age comparison
@@ -357,7 +393,20 @@ async def lookup_accounts(usernames: list[str]) -> dict[str, dict]:
 
 # ================================================================ #987 comments
 
-async def comment_inbox(media_limit: int = 25) -> dict:
+async def comment_inbox(media_limit: int = 25, refresh: bool = False) -> dict:
+    key = f"comments:{media_limit}"
+    comments, age = (None, None) if refresh else _cache_get(key, COMMENTS_CACHE_MINUTES)
+    if comments is None:
+        comments, age = await _fetch_comments(media_limit), 0
+        _cache_put(key, comments)
+    with connect() as conn:
+        handled = {r["comment_id"] for r in conn.execute("SELECT comment_id FROM comment_state WHERE handled = 1")}
+    for c in comments:
+        c["handled"] = c["id"] in handled
+    return {"comments": comments, "fetched_at": _fetched_at(age)}
+
+
+async def _fetch_comments(media_limit: int) -> list[dict]:
     username = (get_setting("username") or "").lower()
     async with IG() as ig:
         media = await ig.paged(f"{ig.user_id}/media", media_limit,
@@ -379,15 +428,12 @@ async def comment_inbox(media_limit: int = 25) -> dict:
                     "media": {k: m.get(k) for k in ("id", "permalink", "thumbnail_url", "media_url", "media_type")}
                              | {"caption": (m.get("caption") or "")[:80]},
                 })
-    with connect() as conn:
-        handled = {r["comment_id"] for r in conn.execute("SELECT comment_id FROM comment_state WHERE handled = 1")}
-    for c in comments:
-        c["handled"] = c["id"] in handled
     comments.sort(key=lambda c: c.get("timestamp", ""), reverse=True)
-    return {"comments": comments}
+    return comments
 
 
 async def reply_to_comment(comment_id: str, message: str) -> dict:
+    _cache_drop("comments:")  # the list changed on Instagram
     async with IG() as ig:
         res = await ig.post(f"{comment_id}/replies", message=message)
     mark_comment(comment_id, True)
@@ -395,11 +441,13 @@ async def reply_to_comment(comment_id: str, message: str) -> dict:
 
 
 async def hide_comment(comment_id: str, hide: bool) -> dict:
+    _cache_drop("comments:")  # the list changed on Instagram
     async with IG() as ig:
         return await ig.post(comment_id, hide=str(hide).lower())
 
 
 async def delete_comment(comment_id: str) -> dict:
+    _cache_drop("comments:")  # the list changed on Instagram
     async with IG() as ig:
         return await ig.delete(comment_id)
 
@@ -499,6 +547,7 @@ async def process_scheduled_posts() -> int:
                 info = await ig.get(media_id, fields="permalink")
                 _set_post(post["id"], status="published", media_id=media_id, permalink=info.get("permalink"))
                 done += 1
+                _cache_drop("media:")  # the new post should show on the Content tab
             except IGError as exc:
                 log.warning("post %s failed: %s", post["id"], exc)
                 _set_post(post["id"], status="failed", error=str(exc))

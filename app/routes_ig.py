@@ -160,9 +160,9 @@ class ReplyIn(BaseModel):
 
 
 @router.get("/api/ig/comments")
-async def comments(media_limit: int = 25):
+async def comments(media_limit: int = 25, refresh: bool = False):
     try:
-        return await services.comment_inbox(min(media_limit, 100))
+        return await services.comment_inbox(min(media_limit, 100), refresh)
     except Exception as exc:
         raise _wrap(exc)
 

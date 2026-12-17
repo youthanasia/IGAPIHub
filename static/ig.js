@@ -105,6 +105,13 @@ window.addEventListener("resize", () => {
 // ================================================================ Content
 let media = [];
 
+// "updated 12 min ago" for data the server served from its cache
+function updatedAgo(iso) {
+  if (!iso) return "";
+  const min = Math.round((Date.now() - new Date(iso)) / 60000);
+  return min < 1 ? "updated just now" : min < 60 ? `updated ${min} min ago` : `updated ${Math.round(min / 60)} h ago`;
+}
+
 async function loadContent(refresh = false) {
   await loadStatus();
   if (!igStatus.connected) return;
@@ -112,7 +119,7 @@ async function loadContent(refresh = false) {
   try {
     const data = await api(`/api/ig/media?limit=50${refresh ? "&refresh=true" : ""}`);
     media = data.media;
-    $("#ct-msg").textContent = `${media.length} posts`;
+    $("#ct-msg").textContent = `${media.length} posts · ${updatedAgo(data.fetched_at)}`;
     const errs = Object.values(data.errors || {});
     $("#ct-errors").textContent = data.errors?.insights || (errs.length ? "Some metrics unavailable: " + [...new Set(errs)].slice(0, 3).join("; ") : "");
     renderContent();
@@ -170,12 +177,14 @@ $("#ct-refresh").addEventListener("click", () => loadContent(true));
 // ================================================================ Comments
 let comments = [];
 
-async function loadComments() {
+let commentsFetchedAt = null;
+async function loadComments(refresh = false) {
   await loadStatus();
   if (!igStatus.connected) return;
-  $("#cm-msg").textContent = "Loading…";
+  $("#cm-msg").textContent = refresh ? "Fetching comments…" : "Loading…";
   try {
-    comments = (await api("/api/ig/comments")).comments;
+    const data = await api(`/api/ig/comments${refresh ? "?refresh=true" : ""}`);
+    comments = data.comments; commentsFetchedAt = data.fetched_at;
     renderComments();
   } catch (e) { $("#cm-msg").textContent = e.message; }
 }
@@ -183,7 +192,7 @@ async function loadComments() {
 function renderComments() {
   const todo = $("#cm-filter").value === "todo";
   const rows = comments.filter((c) => !todo || (!c.answered && !c.handled && !c.hidden));
-  $("#cm-msg").textContent = `${comments.filter((c) => !c.answered && !c.handled && !c.hidden).length} need a reply · ${comments.length} total`;
+  $("#cm-msg").textContent = `${comments.filter((c) => !c.answered && !c.handled && !c.hidden).length} need a reply · ${comments.length} total · ${updatedAgo(commentsFetchedAt)}`;
   $("#cm-list").innerHTML = rows.map((c) => `
     <div class="comment ${c.hidden ? "hidden-comment" : ""}" data-cid="${esc(c.id)}">
       <a href="${esc(c.media.permalink)}" target="_blank" rel="noopener"><img class="thumb" src="${esc(c.media.thumbnail_url || c.media.media_url || "")}" alt=""></a>
@@ -203,7 +212,7 @@ function renderComments() {
     </div>`).join("") || `<p class="hint">${todo ? "Nothing waiting for a reply." : "No comments on your recent posts."}</p>`;
 }
 $("#cm-filter").addEventListener("change", renderComments);
-$("#cm-refresh").addEventListener("click", loadComments);
+$("#cm-refresh").addEventListener("click", () => loadComments(true));
 
 $("#cm-list").addEventListener("click", async (e) => {
   const act = e.target.dataset.act;
