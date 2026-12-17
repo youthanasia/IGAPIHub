@@ -62,24 +62,6 @@
         <div id="an-retention"></div>
       </div>
 
-      <div class="card" id="fans-card">
-        <div class="row between">
-          <h2>True fans: follow you, you don't follow back <span id="fans-count" class="hint"></span></h2>
-          <div class="row small">
-            <select id="fans-sort">
-              <option value="newest">Newest first</option>
-              <option value="oldest">Longest-standing first</option>
-              <option value="followers">Biggest accounts first</option>
-            </select>
-            <button id="fans-lookup">Look up follower counts</button>
-          </div>
-        </div>
-        <p class="hint">These people followed you without a follow back. Some are genuine fans; some may be follow-for-follow accounts that
-          drop off if you don't follow them. Following back the ones you value (and replying to their comments) is a good way to keep them.</p>
-        <p id="fans-msg" class="msg"></p>
-        <table id="fans-table"><thead><tr><th>Account</th><th>Followed you</th><th class="num">Followers</th><th class="num">Following</th><th>Name</th></tr></thead><tbody></tbody></table>
-      </div>
-
       <div class="card" id="nfb-card">
         <div class="row between">
           <h2>Not following you back <span id="nfb-count" class="hint"></span></h2>
@@ -103,6 +85,26 @@
           older than 2 days won't. Unfollow in small batches (a few dozen a day) to avoid action blocks.</p>
         <p id="nfb-msg" class="msg"></p>
         <table id="nfb-table"><thead><tr><th>Account</th><th>You followed</th><th class="num">Followers</th><th class="num">Following</th><th>Name</th></tr></thead><tbody></tbody></table>
+        <button id="nfb-more" class="more" hidden></button>
+      </div>
+
+      <div class="card" id="fans-card">
+        <div class="row between">
+          <h2>True fans: follow you, you don't follow back <span id="fans-count" class="hint"></span></h2>
+          <div class="row small">
+            <select id="fans-sort">
+              <option value="newest">Newest first</option>
+              <option value="oldest">Longest-standing first</option>
+              <option value="followers">Biggest accounts first</option>
+            </select>
+            <button id="fans-lookup">Look up follower counts</button>
+          </div>
+        </div>
+        <p class="hint">These people followed you without a follow back. Some are genuine fans; some may be follow-for-follow accounts that
+          drop off if you don't follow them. Following back the ones you value (and replying to their comments) is a good way to keep them.</p>
+        <p id="fans-msg" class="msg"></p>
+        <table id="fans-table"><thead><tr><th>Account</th><th>Followed you</th><th class="num">Followers</th><th class="num">Following</th><th>Name</th></tr></thead><tbody></tbody></table>
+        <button id="fans-more" class="more" hidden></button>
       </div>
 
       <div class="card">

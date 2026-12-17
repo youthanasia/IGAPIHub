@@ -76,6 +76,17 @@ async function loadChanges() {
 
 // ------------------------------------------- not following back (+ follower counts)
 let nfb = [];
+// Long tables show the first rows only, with a button to expand.
+const PREVIEW_ROWS = 25;
+const expanded = { nfb: false, fans: false };
+function limitRows(key, rows, rerender) {
+  const btn = $(`#${key}-more`);
+  btn.hidden = rows.length <= PREVIEW_ROWS;
+  btn.textContent = expanded[key] ? "Show fewer" : `Show all ${rows.length}`;
+  btn.onclick = () => { expanded[key] = !expanded[key]; rerender(); };
+  return expanded[key] ? rows : rows.slice(0, PREVIEW_ROWS);
+}
+
 let lookups = {};
 const DAY = 86400;
 
@@ -100,7 +111,7 @@ function renderNfb() {
   const looked = nfb.filter((r) => lookups[r.username]).length;
   $("#nfb-count").textContent = `${rows.length} of ${nfb.length}` + (nfb.length ? ` · ${looked} looked up` : "");
   const fmtSince = (t) => t ? new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—";
-  $("#nfb-table tbody").innerHTML = rows.map((r) => `<tr>
+  $("#nfb-table tbody").innerHTML = limitRows("nfb", rows, renderNfb).map((r) => `<tr>
     <td>${userLink(r.username)}${(r.followers || 0) >= 10000 ? ' <span class="tag warn">big page</span>' : ""}</td>
     <td>${fmtSince(r.since)}</td>
     <td class="num">${r.status === "personal" ? '<span class="hint">personal</span>' : r.followers == null ? "—" : r.followers.toLocaleString()}</td>
@@ -296,7 +307,7 @@ function renderFans() {
     : sort === "oldest" ? (a.since || Infinity) - (b.since || Infinity) : (b.since || 0) - (a.since || 0));
   $("#fans-count").textContent = fans.length ? `${fans.length}` : "";
   const fmtSince = (t) => t ? new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—";
-  $("#fans-table tbody").innerHTML = rows.map((r) => `<tr>
+  $("#fans-table tbody").innerHTML = limitRows("fans", rows, renderFans).map((r) => `<tr>
     <td>${userLink(r.username)}</td><td>${fmtSince(r.since)}</td>
     <td class="num">${r.status === "personal" ? '<span class="hint">personal</span>' : r.followers == null ? "—" : r.followers.toLocaleString()}</td>
     <td class="num">${r.follows == null ? "—" : r.follows.toLocaleString()}</td>
