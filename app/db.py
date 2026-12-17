@@ -122,6 +122,24 @@ CREATE TABLE IF NOT EXISTS reply_templates (
     text TEXT NOT NULL
 );
 
+-- posting-time and hashtag experiments
+CREATE TABLE IF NOT EXISTS experiments (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind       TEXT NOT NULL CHECK (kind IN ('time', 'hashtags')),
+    config     TEXT NOT NULL,           -- JSON: arms, timezone, ignored tags
+    started_on TEXT NOT NULL,           -- ISO UTC: only reels posted after this count
+    ended_on   TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- a reel put in an arm by hand (arm = -1 leaves it out)
+CREATE TABLE IF NOT EXISTS experiment_posts (
+    experiment_id INTEGER NOT NULL REFERENCES experiments(id) ON DELETE CASCADE,
+    media_id      TEXT NOT NULL,
+    arm           INTEGER NOT NULL,
+    PRIMARY KEY (experiment_id, media_id)
+);
+
 CREATE TABLE IF NOT EXISTS scheduled_posts (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     kind         TEXT NOT NULL CHECK (kind IN ('IMAGE', 'CAROUSEL', 'REELS', 'STORIES')),

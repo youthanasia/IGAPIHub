@@ -22,6 +22,11 @@ http://localhost:8000. Overview of code and tabs: README.md. Meta setup: docs/ME
   replies, weekly summary, export reminder. Audience (`follower_demographics`) is untested on the
   real account; it retries with `timeframe=this_month` if the plain call is rejected.
 
+- Experiments (#998–#1000): app/experiments.py scores reels on reach at 24h (media_snapshots), compares
+  arms on log reach with a pooled t-interval. Hashtag search (`ig_hashtag_search`, top/recent_media) and
+  business-discovery page posts are untested on the real account; hashtag search may need Meta's
+  Instagram Public Content Access feature. `tzdata` is required on Windows for zoneinfo.
+
 - The dashboard runs on John's other laptop (192.168.0.175). With `ALLOWED_CLIENTS=192.168.0.6` in
   its `.env`, Claude on the dev laptop (192.168.0.6) can reach it at http://192.168.0.175:8000.
   Read-only checks are fine; don't publish, delete or reply to comments without John asking.

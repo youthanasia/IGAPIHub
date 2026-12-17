@@ -22,6 +22,7 @@ The first run sets everything up and opens http://localhost:8000. After that, ju
 | **Overview** | This week vs last week, followers over time, daily follows vs unfollows, daily reach, audience (countries, cities, age, gender) | Yes |
 | **Content** | Rank posts and reels by follows gained, reach, shares, saves, engagement, watch time; mark trial reels | Yes |
 | **Post insights** | Trial reels vs normal reels at 24h/3d/7d, best day and time to post, hashtag reach | Yes |
+| **Experiments** | Posting-time and hashtag tests (reach after 24h, likely range, what to post next), hashtags used by bigger pages (saved lists), hashtag research (30 tags/week) | Yes |
 | **Comments** | Inbox of comments needing a reply; reply (with saved replies), hide, delete, mark done | Yes |
 | **Publish** | Post now or schedule images, carousels, reels, stories, and trial reels | Yes |
 | **Follower changes** | Upload Instagram data exports to see who unfollowed, who's new, and an outreach analysis (follow-back rate and speed); reminds you when the last export is a week old | No |

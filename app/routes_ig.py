@@ -7,7 +7,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, field_validator
 
-from . import config, ig, services
+from . import config, experiments, ig, services
 from .db import connect, get_setting, set_settings
 
 router = APIRouter()
@@ -131,6 +131,94 @@ def trial_media(mid: str, trial: bool = True):
 async def audience(refresh: bool = False):
     try:
         return await services.audience(refresh)
+    except Exception as exc:
+        raise _wrap(exc)
+
+
+# ------------------------------------------------------------ experiments
+
+class ExperimentIn(BaseModel):
+    kind: str
+    config: dict
+
+
+class AssignIn(BaseModel):
+    media_id: str
+    arm: int | None = None      # None = back to automatic, -1 = leave out
+
+
+@router.get("/api/experiments")
+def list_experiments():
+    return experiments.list_all()
+
+
+@router.post("/api/experiments")
+def create_experiment(body: ExperimentIn):
+    try:
+        return {"id": experiments.create(body.kind, body.config)}
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.get("/api/experiments/{eid}")
+async def experiment_results(eid: int):
+    try:
+        return await experiments.results(eid)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+    except Exception as exc:
+        raise _wrap(exc)
+
+
+@router.post("/api/experiments/{eid}/end")
+def end_experiment(eid: int):
+    experiments.end(eid)
+    return {"ok": True}
+
+
+@router.delete("/api/experiments/{eid}")
+def delete_experiment(eid: int):
+    experiments.delete(eid)
+    return {"ok": True}
+
+
+@router.post("/api/experiments/{eid}/assign")
+def assign_post(eid: int, body: AssignIn):
+    experiments.assign(eid, body.media_id, body.arm)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------ hashtag research
+
+class TagIn(BaseModel):
+    tag: str
+    refresh: bool = False
+
+
+class PagesIn(BaseModel):
+    usernames: list[str]
+    refresh: bool = False
+
+
+@router.get("/api/ig/hashtags")
+def researched_hashtags():
+    return services.researched_hashtags()
+
+
+@router.post("/api/ig/hashtags")
+async def research_hashtag(body: TagIn):
+    try:
+        return await services.hashtag_research(body.tag, body.refresh)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:
+        raise _wrap(exc)
+
+
+@router.post("/api/ig/page-hashtags")
+async def page_hashtags(body: PagesIn):
+    try:
+        return await services.page_hashtags(body.usernames, body.refresh)
     except Exception as exc:
         raise _wrap(exc)
 

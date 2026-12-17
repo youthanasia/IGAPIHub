@@ -452,6 +452,54 @@ def set_unfollow_settings(body: PerDay):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- pages to research
+
+@app.get("/api/page-suggestions")
+def page_suggestions(min_followers: int = 10_000):
+    """Big Business/Creator pages you follow (from the latest export + follower lookups), biggest first."""
+    with connect() as conn:
+        snap = conn.execute("SELECT id FROM snapshots ORDER BY taken_at DESC, id DESC LIMIT 1").fetchone()
+        if not snap:
+            return []
+        rows = conn.execute(
+            "SELECT l.username, l.followers, l.name FROM account_lookup l JOIN snapshot_members m "
+            "ON m.username = l.username AND m.snapshot_id = ? AND m.kind = 'following' "
+            "WHERE l.status = 'ok' AND l.followers >= ? ORDER BY l.followers DESC LIMIT 60",
+            (snap["id"], min_followers)).fetchall()
+    return [dict(r) for r in rows]
+
+
+class PageList(BaseModel):
+    name: str
+    usernames: list[str]
+
+
+@app.get("/api/page-lists")
+def page_lists():
+    """Named lists of pages to research, e.g. "Car pages", "AI music creators"."""
+    return json.loads(get_setting("page_lists") or "{}")
+
+
+@app.post("/api/page-lists")
+def save_page_list(body: PageList):
+    name = body.name.strip()[:60]
+    if not name:
+        raise HTTPException(400, "Give the list a name.")
+    users = list(dict.fromkeys(u.strip().lstrip("@").lower() for u in body.usernames if u.strip()))[:30]
+    lists = page_lists()
+    lists[name] = users
+    set_settings(page_lists=json.dumps(lists))
+    return lists
+
+
+@app.delete("/api/page-lists/{name}")
+def delete_page_list(name: str):
+    lists = page_lists()
+    lists.pop(name, None)
+    set_settings(page_lists=json.dumps(lists))
+    return lists
+
+
 # ---------------------------------------------------------------- saved replies
 
 class ReplyTemplate(BaseModel):

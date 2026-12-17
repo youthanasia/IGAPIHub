@@ -7,6 +7,7 @@ remembered as unsupported instead of breaking the whole page.
 
 import asyncio
 import json
+import re
 import logging
 from datetime import date, datetime, timedelta, timezone
 
@@ -414,6 +415,142 @@ async def lookup_accounts(usernames: list[str]) -> dict[str, dict]:
                         "checked_at) VALUES (:username, :followers, :follows, :media, :name, :status, :error, datetime('now'))",
                         row)
     return cached_lookups(usernames)
+
+
+# ================================================================ hashtag research
+
+_TAG_RE = re.compile(r"#[^\W]+", re.UNICODE)
+HASHTAG_CACHE_MINUTES = 7 * 24 * 60
+HASHTAG_WEEKLY_LIMIT = 30          # Meta: 30 unique hashtags per account in a rolling 7 days
+HASHTAG_MEDIA_FIELDS = "id,media_type,like_count,comments_count,timestamp,permalink"
+RATE_LIMIT_CODES = (4, 17, 32, 613)
+
+
+def _tags(caption: str | None) -> list[str]:
+    return [t.lower() for t in _TAG_RE.findall(caption or "")]
+
+
+def _median(xs):
+    xs = sorted(x for x in xs if x is not None)
+    if not xs:
+        return None
+    m = len(xs) // 2
+    return xs[m] if len(xs) % 2 else (xs[m - 1] + xs[m]) / 2
+
+
+def _hashtag_quota() -> dict[str, str]:
+    """Tags searched in the last 7 days -> when (Meta counts unique tags, not calls)."""
+    used = json.loads(get_setting("hashtag_searches") or "{}")
+    cutoff = (_utcnow() - timedelta(days=7)).isoformat()
+    return {t: when for t, when in used.items() if when >= cutoff}
+
+
+def _summarise(posts: list[dict]) -> dict:
+    now = _utcnow()
+    ages = [(now - datetime.fromisoformat(p["timestamp"].replace("+0000", "+00:00"))).total_seconds() / 86400
+            for p in posts if p.get("timestamp")]
+    rnd = lambda v: None if v is None else round(v)
+    return {"posts": len(posts),
+            "median_likes": rnd(_median([p.get("like_count") for p in posts])),
+            "median_comments": rnd(_median([p.get("comments_count") for p in posts])),
+            "video_share": round(100 * sum(p.get("media_type") == "VIDEO" for p in posts) / len(posts)) if posts else None,
+            "median_age_days": round(_median(ages), 1) if ages else None}
+
+
+async def hashtag_research(tag: str, refresh: bool = False) -> dict:
+    """Top and recent posts for a hashtag: how big the top posts are and how fast new ones arrive."""
+    tag = "".join(ch for ch in tag.strip().lstrip("#").lower() if ch.isalnum() or ch == "_")
+    if not tag:
+        raise ValueError("Enter a hashtag.")
+    key = f"hashtag:{tag}"
+    data, age = (None, None) if refresh else _cache_get(key, HASHTAG_CACHE_MINUTES)
+    if data is None:
+        used = _hashtag_quota()
+        if tag not in used and len(used) >= HASHTAG_WEEKLY_LIMIT:
+            raise ValueError(f"Instagram allows {HASHTAG_WEEKLY_LIMIT} different hashtags a week and you've used them all. "
+                             f"The oldest frees up on {min(used.values())[:10]} + 7 days.")
+        async with IG() as ig:
+            found = await ig.get("ig_hashtag_search", user_id=ig.user_id, q=tag)
+            if not found.get("data"):
+                raise ValueError(f"Instagram doesn't know #{tag}.")
+            hid = found["data"][0]["id"]
+            used[tag] = _utcnow().isoformat(timespec="seconds")
+            set_settings(hashtag_searches=json.dumps(used))
+            top = (await ig.get(f"{hid}/top_media", user_id=ig.user_id, fields=HASHTAG_MEDIA_FIELDS, limit=50)).get("data", [])
+            recent = (await ig.get(f"{hid}/recent_media", user_id=ig.user_id, fields=HASHTAG_MEDIA_FIELDS, limit=50)).get("data", [])
+        # recent_media only covers the last 24 hours: estimate how many posts arrive per hour
+        times = sorted(datetime.fromisoformat(p["timestamp"].replace("+0000", "+00:00")) for p in recent if p.get("timestamp"))
+        if len(recent) < 50:
+            per_hour = round(len(recent) / 24, 1)
+        else:
+            span = max((times[-1] - times[0]).total_seconds() / 3600, 0.05) if times else 24
+            per_hour = round(len(recent) / span, 1)
+        data = {"tag": tag, "top": _summarise(top), "recent": _summarise(recent), "posts_per_hour": per_hour,
+                "top_examples": sorted(top, key=lambda p: p.get("like_count") or 0, reverse=True)[:5]}
+        _cache_put(key, data)
+        age = 0
+    return {**data, "fetched_at": _fetched_at(age), "quota_used": len(_hashtag_quota()), "quota": HASHTAG_WEEKLY_LIMIT}
+
+
+def researched_hashtags() -> dict:
+    with connect() as conn:
+        rows = conn.execute("SELECT data, fetched_at FROM api_cache WHERE key LIKE 'hashtag:%' ORDER BY fetched_at DESC").fetchall()
+    return {"items": [{**json.loads(r["data"]), "fetched_at": r["fetched_at"]} for r in rows],
+            "quota_used": len(_hashtag_quota()), "quota": HASHTAG_WEEKLY_LIMIT}
+
+
+# ---------------------------------------------------------------- what hashtags other pages use
+
+PAGE_POSTS_CACHE_MINUTES = 7 * 24 * 60
+
+
+async def page_hashtags(usernames: list[str], refresh: bool = False) -> dict:
+    """Recent posts of other Business/Creator pages (business discovery): which hashtags they use,
+    and whether posts with a tag beat that page's usual likes. Doesn't touch the hashtag-search limit."""
+    usernames = list(dict.fromkeys(u.strip().lstrip("@").lower() for u in usernames if u.strip()))[:30]
+    pages, errors = {}, {}
+    async with IG() as ig:
+        for u in usernames:
+            key = f"page:{u}"
+            cached, _ = (None, None) if refresh else _cache_get(key, PAGE_POSTS_CACHE_MINUTES)
+            if cached is not None:
+                pages[u] = cached
+                continue
+            try:
+                res = await ig.get(ig.user_id, fields=f"business_discovery.username({u}){{username,followers_count,"
+                                   "media.limit(25){caption,like_count,comments_count,media_type,timestamp,permalink}}")
+            except IGError as exc:
+                if exc.code in RATE_LIMIT_CODES:
+                    errors["_rate_limit"] = "Instagram's hourly limit was reached; try the rest later."
+                    break
+                if exc.code in PERMISSION_CODES:
+                    raise
+                errors[u] = "personal account or not found" if exc.code in (100, 110) else str(exc)[:160]
+                continue
+            bd = res.get("business_discovery") or {}
+            posts = [{"tags": _tags(p.get("caption")), "likes": p.get("like_count"), "comments": p.get("comments_count"),
+                      "video": p.get("media_type") == "VIDEO", "timestamp": p.get("timestamp")}
+                     for p in (bd.get("media") or {}).get("data", [])]
+            pages[u] = {"username": u, "followers": bd.get("followers_count"), "posts": posts}
+            _cache_put(key, pages[u])
+
+    tags: dict[str, dict] = {}
+    for u, page in pages.items():
+        usual = _median([p["likes"] for p in page["posts"]]) or 0
+        for p in page["posts"]:
+            for t in set(p["tags"]):
+                row = tags.setdefault(t, {"tag": t, "pages": set(), "posts": 0, "lift": []})
+                row["pages"].add(u)
+                row["posts"] += 1
+                if usual and p["likes"] is not None:
+                    row["lift"].append(p["likes"] / usual)
+    rows = [{"tag": t, "pages": len(r["pages"]), "page_names": sorted(r["pages"]), "posts": r["posts"],
+             "lift": round(_median(r["lift"]), 2) if r["lift"] else None} for t, r in tags.items()]
+    rows.sort(key=lambda r: (r["pages"], r["posts"]), reverse=True)
+    summary = [{"username": p["username"], "followers": p["followers"], "posts": len(p["posts"]),
+                "with_tags": sum(1 for x in p["posts"] if x["tags"]),
+                "median_tags": _median([len(x["tags"]) for x in p["posts"]])} for p in pages.values()]
+    return {"tags": rows, "pages": summary, "errors": errors}
 
 
 # ================================================================ audience

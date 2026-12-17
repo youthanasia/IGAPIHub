@@ -13,6 +13,7 @@
       <button class="tab active" data-tab="overview">Overview</button>
       <button class="tab" data-tab="content">Content</button>
       <button class="tab" data-tab="posts">Post insights</button>
+      <button class="tab" data-tab="experiments">Experiments</button>
       <button class="tab" data-tab="comments">Comments</button>
       <button class="tab" data-tab="publish">Publish</button>
       <button class="tab" data-tab="changes">Follower changes</button>
@@ -278,6 +279,57 @@
       </div>
     </section>
 
+    <!-- ========================== EXPERIMENTS ========================== -->
+    <section id="tab-experiments" class="panel">
+      <div class="notice" data-needs-connection hidden>Not connected to Instagram yet. <a href="#" data-goto="settings">Connect in Settings</a>.</div>
+      <div class="card">
+        <h2>Posting-time test</h2>
+        <p class="hint">Rotate your reels through a few time slots and compare their <b>reach 24 hours after posting</b>. The dashboard says which slot
+          to use next so each gets a fair share, and tells you when one is clearly better, or how many more reels it needs to be sure.
+          A reel counts for a slot if it goes out within an hour of it. Trial reels and posts unticked from <b>Rank</b> are left out.</p>
+        <div id="ex-time"></div>
+      </div>
+      <div class="card">
+        <h2>Hashtag test</h2>
+        <p class="hint">Rotate sets of hashtags (including no hashtags at all) and compare reach after 24 hours. A reel counts for a set when its
+          hashtags match the set exactly, ignoring the tags you always use. Running this alongside the posting-time test is fine: the
+          suggestions rotate both, so each set lands in different slots.</p>
+        <div id="ex-tags"></div>
+      </div>
+      <div class="card" id="ph-card">
+        <h2>Hashtags used by bigger pages</h2>
+        <p class="hint" style="margin-top:0">Car pages, other AI music creators, anyone with a Business or Creator account. Save each group as a list to compare niches.</p>
+        <p class="hint">Reads the last 25 posts of Business/Creator pages and counts their hashtags. <b>Likes vs usual</b> compares posts with a tag
+          against that page's median likes (1.0× = no better than usual). This doesn't use your weekly hashtag-search allowance.</p>
+        <div class="row wrap small" style="margin-bottom:8px">
+          Saved lists <select id="ph-lists"><option value="">—</option></select>
+          <button id="ph-list-del" type="button" class="link" title="Delete this list">✕</button>
+          <input id="ph-list-name" placeholder="e.g. AI music creators" style="width:14em"><button id="ph-list-save" type="button">Save list</button>
+        </div>
+        <div class="row wrap">
+          <textarea id="ph-users" rows="3" placeholder="Usernames, one per line or comma separated (up to 30)" style="flex:1;min-width:280px"></textarea>
+          <div class="stack" style="gap:6px">
+            <div class="row small">Pages I follow with <input id="ph-min" type="number" value="10000" step="1000" min="0" style="width:7em"> + followers</div>
+            <button id="ph-suggest" type="button">Pick from pages I follow</button>
+            <button id="ph-run" type="button">Read their hashtags</button>
+          </div>
+        </div>
+        <div id="ph-suggestions"></div>
+        <p id="ph-msg" class="msg"></p>
+        <div id="ph-results"></div>
+      </div>
+      <div class="card" id="hr-card">
+        <div class="row between"><h2>Hashtag research</h2><span id="hr-quota" class="hint"></span></div>
+        <p class="hint">Looks a hashtag up on Instagram: how big its top posts are and how fast new posts arrive. Instagram allows
+          <b>30 different hashtags a week</b>, so results are kept for 7 days. A busy tag buries a new post within minutes; a tag whose top
+          posts have far more likes than yours is hard to rank in.</p>
+        <form id="hr-form" class="row"><input id="hr-tag" placeholder="#mustang"><button type="submit">Research</button></form>
+        <p id="hr-msg" class="msg"></p>
+        <table id="hr-table"><thead><tr><th>Hashtag</th><th class="num">New posts / hour</th><th class="num">Top posts: median likes</th>
+          <th class="num">Top posts: reels</th><th class="num">Top posts: age</th><th>What it means for you</th></tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+
     <!-- =========================== COMMENTS =========================== -->
     <section id="tab-comments" class="panel">
       <div class="notice" data-needs-connection hidden>Not connected to Instagram yet. <a href="#" data-goto="settings">Connect in Settings</a>.</div>
@@ -362,5 +414,6 @@
   <script src="/static/app.js"></script>
   <script src="/static/charts.js"></script>
   <script src="/static/ig.js"></script>
+  <script src="/static/experiments.js"></script>
 </body>
 </html>
