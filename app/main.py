@@ -199,10 +199,17 @@ def analysis(snapshot: int | None = None):
                 "SELECT username, since FROM snapshot_members WHERE snapshot_id = ? AND kind = ?", (snapshot_id, kind))}
 
         F, G = members(sid, "follower"), members(sid, "following")
-        older = next((s_["id"] for s_ in snaps if s_["id"] != sid and s_["taken_at"] < next(
-            x["taken_at"] for x in snaps if x["id"] == sid)), None)
-        F_old = members(older, "follower") if older else None
-        G_old = members(older, "following") if older else None
+        # Compare with the newest earlier export that actually differs: re-uploads of the
+        # same zip would otherwise make "retention" meaningless.
+        taken = next(x["taken_at"] for x in snaps if x["id"] == sid)
+        F_old = G_old = None
+        for s_ in snaps:
+            if s_["id"] == sid or s_["taken_at"] > taken:
+                continue
+            f_o, g_o = members(s_["id"], "follower"), members(s_["id"], "following")
+            if f_o.keys() != F.keys() or g_o.keys() != G.keys():
+                F_old, G_old = f_o, g_o
+                break
 
     dated = sum(1 for t in F.values() if t) + sum(1 for t in G.values() if t)
     if not dated:
