@@ -51,6 +51,31 @@
         <div id="changes" class="grid"></div>
       </div>
 
+      <div class="card" id="nfb-card">
+        <div class="row between">
+          <h2>Not following you back <span id="nfb-count" class="hint"></span></h2>
+          <div class="row small">
+            <select id="nfb-filter">
+              <option value="all">All</option>
+              <option value="big">Big pages (10k+ followers)</option>
+              <option value="old">Followed 7+ days ago</option>
+              <option value="recent">Followed in the last 7 days</option>
+            </select>
+            <select id="nfb-sort">
+              <option value="followers">Most followers first</option>
+              <option value="oldest">Followed longest ago first</option>
+              <option value="newest">Followed most recently first</option>
+            </select>
+            <button id="nfb-lookup">Look up follower counts</button>
+          </div>
+        </div>
+        <p class="hint">Accounts you follow that don't follow you. Follower counts come from Instagram for Business/Creator accounts
+          (big pages almost always are); personal accounts show "personal". Give recent follows a few days before unfollowing,
+          and unfollow in small batches (a few dozen a day) to avoid action blocks.</p>
+        <p id="nfb-msg" class="msg"></p>
+        <table id="nfb-table"><thead><tr><th>Account</th><th>You followed</th><th class="num">Followers</th><th class="num">Following</th><th>Name</th></tr></thead><tbody></tbody></table>
+      </div>
+
       <div class="card">
         <h2>Snapshots</h2>
         <table id="snapshots"><thead><tr>

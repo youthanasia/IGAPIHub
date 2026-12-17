@@ -90,6 +90,18 @@ CREATE TABLE IF NOT EXISTS media_flags (
     excluded INTEGER NOT NULL DEFAULT 0
 );
 
+-- public stats of other accounts (Business/Creator only), via business discovery
+CREATE TABLE IF NOT EXISTS account_lookup (
+    username   TEXT PRIMARY KEY,
+    followers  INTEGER,
+    follows    INTEGER,
+    media      INTEGER,
+    name       TEXT,
+    status     TEXT NOT NULL,           -- ok | personal (not discoverable) | error
+    error      TEXT,
+    checked_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS scheduled_posts (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     kind         TEXT NOT NULL CHECK (kind IN ('IMAGE', 'CAROUSEL', 'REELS', 'STORIES')),

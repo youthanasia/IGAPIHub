@@ -56,14 +56,34 @@ def _entries(data) -> list[dict]:
     return []
 
 
-def _usernames_from_markup(text: str) -> list[str]:
-    """HTML/XML export: collect profile links (each followed/following account is one link)."""
-    seen = []
-    for m in PROFILE_LINK_RE.finditer(text):
+DATE_RE = re.compile(r"([A-Z][a-z]{2,8} \d{1,2},? \d{4}(?:,? \d{1,2}:\d{2}(?::\d{2})? ?[AaPp][Mm])?)")
+DATE_FORMATS = ("%b %d, %Y %I:%M %p", "%b %d, %Y, %I:%M %p", "%b %d, %Y %I:%M:%S %p", "%b %d, %Y",
+                "%B %d, %Y %I:%M %p", "%B %d, %Y", "%b %d %Y %I:%M %p", "%b %d %Y")
+
+
+def _parse_date(text: str) -> int | None:
+    text = re.sub(r"\s+", " ", text.strip()).replace("am", "AM").replace("pm", "PM")
+    for fmt in DATE_FORMATS:
+        try:
+            return int(datetime.strptime(text, fmt).replace(tzinfo=timezone.utc).timestamp())
+        except ValueError:
+            continue
+    return None
+
+
+def _usernames_from_markup(text: str) -> list[tuple[str, int | None]]:
+    """HTML/XML export: each account is a profile link, usually followed by the date it happened."""
+    found: dict[str, int | None] = {}
+    matches = list(PROFILE_LINK_RE.finditer(text))
+    for i, m in enumerate(matches):
         name = m.group(1).lower().rstrip(".")
-        if name and name not in NOT_USERNAMES and name not in seen:
-            seen.append(name)
-    return seen
+        if not name or name in NOT_USERNAMES or name in found:
+            continue
+        # look for a date between this link and the next one
+        stop = matches[i + 1].start() if i + 1 < len(matches) else m.end() + 400
+        d = DATE_RE.search(re.sub(r"<[^>]+>", " ", text[m.end():stop]))
+        found[name] = _parse_date(d.group(1)) if d else None
+    return list(found.items())
 
 
 def parse_export(zip_bytes: bytes) -> ParsedExport:
@@ -99,6 +119,6 @@ def parse_export(zip_bytes: bytes) -> ParsedExport:
                     if username:
                         target[username] = ts
             else:
-                for username in _usernames_from_markup(text):
-                    target.setdefault(username, None)
+                for username, ts in _usernames_from_markup(text):
+                    target.setdefault(username, ts)
     return result

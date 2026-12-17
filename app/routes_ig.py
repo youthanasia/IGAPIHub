@@ -127,6 +127,25 @@ def exclude_media(mid: str, excluded: bool = True):
     return {"ok": True}
 
 
+class LookupIn(BaseModel):
+    usernames: list[str]
+
+
+@router.post("/api/ig/lookup")
+async def lookup(body: LookupIn):
+    if len(body.usernames) > 50:
+        raise HTTPException(400, "Look up at most 50 accounts per request.")
+    try:
+        return await services.lookup_accounts(body.usernames)
+    except Exception as exc:
+        raise _wrap(exc)
+
+
+@router.get("/api/ig/lookup")
+def lookup_cached(usernames: str = ""):
+    return services.cached_lookups([u for u in usernames.split(",") if u])
+
+
 # ------------------------------------------------------------ #987 comments
 
 class ReplyIn(BaseModel):

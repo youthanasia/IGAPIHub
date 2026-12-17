@@ -69,10 +69,65 @@ async function loadChanges() {
   } else {
     html += `<div class="list"><h3>Unfollowed / new</h3><p class="empty">Upload a second export later to see who unfollowed and who's new.</p></div>`;
   }
-  html += listBox("You follow, they don't follow back", c.not_following_back);
   html += listBox("Follow you, you don't follow back", c.fans);
   $("#changes").innerHTML = html;
+  nfb = c.not_following_back || [];
+  await loadLookups();
 }
+
+// ------------------------------------------- not following back (+ follower counts)
+let nfb = [];
+let lookups = {};
+const DAY = 86400;
+
+async function loadLookups() {
+  lookups = {};
+  for (let i = 0; i < nfb.length; i += 150) {
+    const chunk = nfb.slice(i, i + 150).map((r) => r.username).join(",");
+    Object.assign(lookups, await api(`/api/ig/lookup?usernames=${encodeURIComponent(chunk)}`));
+  }
+  renderNfb();
+}
+
+function renderNfb() {
+  const now = Date.now() / 1000;
+  const filter = $("#nfb-filter").value, sort = $("#nfb-sort").value;
+  const rows = nfb.map((r) => ({ ...r, ...(lookups[r.username] || {}), username: r.username })).filter((r) =>
+    filter === "big" ? (r.followers || 0) >= 10000
+    : filter === "old" ? r.since && now - r.since >= 7 * DAY
+    : filter === "recent" ? r.since && now - r.since < 7 * DAY : true);
+  rows.sort((a, b) => sort === "followers" ? (b.followers ?? -1) - (a.followers ?? -1)
+    : sort === "oldest" ? (a.since || Infinity) - (b.since || Infinity) : (b.since || 0) - (a.since || 0));
+  const looked = nfb.filter((r) => lookups[r.username]).length;
+  $("#nfb-count").textContent = `${rows.length} of ${nfb.length}` + (nfb.length ? ` · ${looked} looked up` : "");
+  const fmtSince = (t) => t ? new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—";
+  $("#nfb-table tbody").innerHTML = rows.map((r) => `<tr>
+    <td>${userLink(r.username)}${(r.followers || 0) >= 10000 ? ' <span class="tag warn">big page</span>' : ""}</td>
+    <td>${fmtSince(r.since)}</td>
+    <td class="num">${r.status === "personal" ? '<span class="hint">personal</span>' : r.followers == null ? "—" : r.followers.toLocaleString()}</td>
+    <td class="num">${r.follows == null ? "—" : r.follows.toLocaleString()}</td>
+    <td>${esc(r.name || "")}</td></tr>`).join("") || `<tr><td colspan="5" class="hint">${nfb.length ? "None match this filter." : "Upload an export to see this list."}</td></tr>`;
+}
+
+$("#nfb-filter").addEventListener("change", renderNfb);
+$("#nfb-sort").addEventListener("change", renderNfb);
+$("#nfb-lookup").addEventListener("click", async () => {
+  const btn = $("#nfb-lookup"), msg = $("#nfb-msg");
+  const todo = nfb.map((r) => r.username).filter((u) => !lookups[u] || lookups[u].status === "error");
+  if (!todo.length) { msg.className = "msg ok"; msg.textContent = "All accounts already looked up (refreshed weekly)."; return; }
+  btn.disabled = true;
+  try {
+    for (let i = 0; i < todo.length; i += 25) {
+      msg.className = "msg"; msg.textContent = `Looking up ${Math.min(i + 25, todo.length)} of ${todo.length}…`;
+      Object.assign(lookups, await api("/api/ig/lookup", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ usernames: todo.slice(i, i + 25) }),
+      }));
+      renderNfb();
+    }
+    msg.className = "msg ok"; msg.textContent = "Done.";
+  } catch (e) { msg.className = "msg error"; msg.textContent = e.message; }
+  finally { btn.disabled = false; }
+});
 
 $("#older").addEventListener("change", loadChanges);
 $("#newer").addEventListener("change", loadChanges);

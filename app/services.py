@@ -307,6 +307,54 @@ def set_excluded(media_id: str, excluded: bool) -> None:
                      "ON CONFLICT(media_id) DO UPDATE SET excluded = excluded.excluded", (media_id, int(excluded)))
 
 
+# ---------------------------------------------------------------- other accounts' public stats
+
+LOOKUP_CACHE_DAYS = 7
+
+
+def cached_lookups(usernames: list[str]) -> dict[str, dict]:
+    if not usernames:
+        return {}
+    with connect() as conn:
+        rows = conn.execute(f"SELECT * FROM account_lookup WHERE username IN ({','.join('?' for _ in usernames)})",
+                            usernames).fetchall()
+    return {r["username"]: dict(r) for r in rows}
+
+
+async def lookup_accounts(usernames: list[str]) -> dict[str, dict]:
+    """Follower counts for other accounts via business discovery (works for Business/Creator
+    accounts; personal accounts can't be looked up). Cached for a week."""
+    usernames = sorted({u.strip().lstrip("@").lower() for u in usernames if u.strip()})
+    cached = cached_lookups(usernames)
+    fresh_after = (_utcnow() - timedelta(days=LOOKUP_CACHE_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+    todo = [u for u in usernames if u not in cached or cached[u]["checked_at"] < fresh_after
+            or cached[u]["status"] == "error"]
+    if todo:
+        async with IG() as ig:
+            for u in todo:
+                row = {"username": u, "followers": None, "follows": None, "media": None, "name": None,
+                       "status": "ok", "error": None}
+                try:
+                    data = await ig.get(ig.user_id, fields=f"business_discovery.username({u})"
+                                        "{username,name,followers_count,follows_count,media_count}")
+                    bd = data.get("business_discovery") or {}
+                    row.update(followers=bd.get("followers_count"), follows=bd.get("follows_count"),
+                               media=bd.get("media_count"), name=bd.get("name"))
+                except IGError as exc:
+                    if exc.code in (4, 17, 32, 613):  # rate limited: stop, keep what we have
+                        break
+                    if exc.code in PERMISSION_CODES:
+                        raise
+                    # Most other errors mean a personal (or missing) account, which can't be looked up.
+                    row.update(status="personal" if exc.code in (100, 110) else "error", error=str(exc)[:200])
+                with connect() as conn:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO account_lookup (username, followers, follows, media, name, status, error, "
+                        "checked_at) VALUES (:username, :followers, :follows, :media, :name, :status, :error, datetime('now'))",
+                        row)
+    return cached_lookups(usernames)
+
+
 # ================================================================ #987 comments
 
 async def comment_inbox(media_limit: int = 25) -> dict:

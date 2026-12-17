@@ -89,6 +89,14 @@ def _sync_outreach(conn) -> int:
     return changed
 
 
+def _with_since(conn, snapshot_id: int, kind: str, usernames: set[str]) -> list[dict]:
+    """Usernames with the date the relationship started (newest first), from the export."""
+    since = {r["username"]: r["since"] for r in conn.execute(
+        "SELECT username, since FROM snapshot_members WHERE snapshot_id = ? AND kind = ?", (snapshot_id, kind))}
+    rows = [{"username": u, "since": since.get(u)} for u in usernames]
+    return sorted(rows, key=lambda r: (r["since"] or 0, r["username"]), reverse=True)
+
+
 @app.post("/api/snapshots")
 async def upload_snapshot(file: UploadFile = File(...), label: str = Form("")):
     try:
@@ -154,7 +162,7 @@ def changes(older: int | None = None, newer: int | None = None):
             "snapshots": len(snaps),
             "newer": newer,
             "older": older,
-            "not_following_back": sorted(g_new - f_new),
+            "not_following_back": _with_since(conn, newer, "following", g_new - f_new),
             "fans": sorted(f_new - g_new),
         }
         if older:
