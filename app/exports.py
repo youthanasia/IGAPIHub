@@ -56,16 +56,36 @@ def _entries(data) -> list[dict]:
     return []
 
 
-DATE_RE = re.compile(r"([A-Z][a-z]{2,8} \d{1,2},? \d{4}(?:,? \d{1,2}:\d{2}(?::\d{2})? ?[AaPp][Mm])?)")
-DATE_FORMATS = ("%b %d, %Y %I:%M %p", "%b %d, %Y, %I:%M %p", "%b %d, %Y %I:%M:%S %p", "%b %d, %Y",
-                "%B %d, %Y %I:%M %p", "%B %d, %Y", "%b %d %Y %I:%M %p", "%b %d %Y")
+# Dates in HTML exports follow the account's locale, e.g. "Dec 15, 2026 7:41 pm" (US),
+# "15 Dec 2026, 19:41" (UK), or ISO "2026-12-15T19:41".
+_MON = r"[A-Z][a-z]{2,8}\.?"
+_TIME = r"(?:,?\s*(?:at\s+)?\d{1,2}[:.]\d{2}(?::\d{2})?\s*(?:[AaPp]\.?[Mm]\.?)?)?"
+DATE_RE = re.compile(
+    rf"({_MON}\s+\d{{1,2}},?\s+\d{{4}}{_TIME}"          # Dec 15, 2026 7:41 pm
+    rf"|\d{{1,2}}\s+{_MON},?\s+\d{{4}}{_TIME}"          # 15 Dec 2026, 19:41
+    rf"|\d{{4}}-\d{{2}}-\d{{2}}(?:[T ]\d{{2}}:\d{{2}}(?::\d{{2}})?)?"   # 2026-12-15T19:41
+    rf"|\d{{1,2}}/\d{{1,2}}/\d{{4}}{_TIME})"             # 15/12/2026 19:41
+)
+DATE_FORMATS = [
+    "%b %d %Y %I:%M %p", "%b %d %Y %H:%M", "%b %d %Y",
+    "%B %d %Y %I:%M %p", "%B %d %Y %H:%M", "%B %d %Y",
+    "%d %b %Y %H:%M", "%d %b %Y %I:%M %p", "%d %b %Y",
+    "%d %B %Y %H:%M", "%d %B %Y %I:%M %p", "%d %B %Y",
+    "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d",
+    "%d/%m/%Y %H:%M", "%d/%m/%Y %I:%M %p", "%d/%m/%Y",
+]
 
 
 def _parse_date(text: str) -> int | None:
-    text = re.sub(r"\s+", " ", text.strip()).replace("am", "AM").replace("pm", "PM")
+    t = re.sub(r"\s+", " ", text.strip())
+    t = re.sub(r"(?i)\b([ap])\.?m\.?", lambda m: m.group(1).upper() + "M", t)  # p.m. -> PM
+    t = t.replace(",", " ").replace(" at ", " ").replace(".", ":") if not re.match(r"\d{4}-", t) else t
+    t = re.sub(r"(?<=[A-Za-z]):", "", t)  # "Dec:" from "Dec." -> "Dec"
+    t = re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"(?i)\bsept\b", "Sep", t)
     for fmt in DATE_FORMATS:
         try:
-            return int(datetime.strptime(text, fmt).replace(tzinfo=timezone.utc).timestamp())
+            return int(datetime.strptime(t, fmt).replace(tzinfo=timezone.utc).timestamp())
         except ValueError:
             continue
     return None
