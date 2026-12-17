@@ -12,8 +12,11 @@ import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-FOLLOWERS_RE = re.compile(r"(^|/)followers(_\d+)?\.json$", re.IGNORECASE)
-FOLLOWING_RE = re.compile(r"(^|/)following\.json$", re.IGNORECASE)
+FOLLOWERS_RE = re.compile(r"(^|/)followers(_\d+)?\.(json|html?|xml)$", re.IGNORECASE)
+FOLLOWING_RE = re.compile(r"(^|/)following\.(json|html?|xml)$", re.IGNORECASE)
+# In HTML/XML exports each account is a link to its profile.
+PROFILE_LINK_RE = re.compile(r"instagram\.com/(?:_u/)?([A-Za-z0-9._]{1,30})/?(?=[\"'<?#\s])", re.IGNORECASE)
+NOT_USERNAMES = {"accounts", "explore", "p", "reel", "reels", "stories", "direct", "about", "legal", "_u"}
 
 
 class ExportError(ValueError):
@@ -53,6 +56,16 @@ def _entries(data) -> list[dict]:
     return []
 
 
+def _usernames_from_markup(text: str) -> list[str]:
+    """HTML/XML export: collect profile links (each followed/following account is one link)."""
+    seen = []
+    for m in PROFILE_LINK_RE.finditer(text):
+        name = m.group(1).lower().rstrip(".")
+        if name and name not in NOT_USERNAMES and name not in seen:
+            seen.append(name)
+    return seen
+
+
 def parse_export(zip_bytes: bytes) -> ParsedExport:
     try:
         archive = zipfile.ZipFile(io.BytesIO(zip_bytes))
@@ -64,24 +77,28 @@ def parse_export(zip_bytes: bytes) -> ParsedExport:
     following_files = [n for n in names if FOLLOWING_RE.search(n)]
 
     if not follower_files and not following_files:
-        if any(n.lower().endswith(".html") for n in names):
-            raise ExportError(
-                "This export is in HTML format. Request a new one and choose JSON as the format."
-            )
         raise ExportError(
             "No followers/following files found. When requesting the export, include "
-            "'Followers and following' and choose JSON format."
+            "'Followers and following' (JSON or HTML format)."
         )
 
     result = ParsedExport()
     for target, files in ((result.followers, follower_files), (result.following, following_files)):
         for name in files:
             try:
-                data = json.loads(archive.read(name).decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                text = archive.read(name).decode("utf-8")
+            except UnicodeDecodeError as exc:
                 raise ExportError(f"Couldn't read {name} from the export.") from exc
-            for entry in _entries(data):
-                username, ts = _username_from_entry(entry)
-                if username:
-                    target[username] = ts
+            if name.lower().endswith(".json"):
+                try:
+                    data = json.loads(text)
+                except json.JSONDecodeError as exc:
+                    raise ExportError(f"Couldn't read {name} from the export.") from exc
+                for entry in _entries(data):
+                    username, ts = _username_from_entry(entry)
+                    if username:
+                        target[username] = ts
+            else:
+                for username in _usernames_from_markup(text):
+                    target.setdefault(username, None)
     return result

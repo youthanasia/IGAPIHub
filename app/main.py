@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
 from . import config
-from .db import connect, init_db
+from .db import connect, get_setting, init_db
 from .exports import ExportError, parse_export
 from .routes_ig import router as ig_router
 from .services import scheduler_loop
@@ -95,6 +95,10 @@ async def upload_snapshot(file: UploadFile = File(...), label: str = Form("")):
         parsed = parse_export(await file.read())
     except ExportError as exc:
         raise HTTPException(400, str(exc))
+    own = (get_setting("username") or "").lower()
+    if own:  # HTML exports can link to your own profile in the page header
+        parsed.followers.pop(own, None)
+        parsed.following.pop(own, None)
 
     # Exports carry no generation date, so upload time is the best "as of" we have.
     taken_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
