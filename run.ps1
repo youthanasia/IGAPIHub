@@ -15,5 +15,12 @@ if (-not (Test-Path $stamp) -or (Get-Item requirements.txt).LastWriteTime -gt (G
 }
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 
+# Listen on the network only when other computers are explicitly allowed in .env.
+$listen = "127.0.0.1"
+if (Select-String -Path .env -Pattern '^\s*ALLOWED_CLIENTS\s*=\s*\S' -Quiet) {
+    $listen = "0.0.0.0"
+    Write-Host "ALLOWED_CLIENTS is set: listening on the network (only those computers are let in)."
+}
+
 Start-Process "http://localhost:8000"
-& $py -m uvicorn app.main:app --reload --port 8000
+& $py -m uvicorn app.main:app --reload --host $listen --port 8000

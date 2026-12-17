@@ -48,7 +48,8 @@ async def local_only(request: Request, call_next):
     host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(":")[0]
     external = bool(request.headers.get("x-forwarded-for")) or (PUBLIC_HOST and host == PUBLIC_HOST)
     client = request.client.host if request.client else ""
-    if (external or client not in ("127.0.0.1", "::1", "localhost", "testclient")) \
+    allowed = {"127.0.0.1", "::1", "localhost", "testclient"} | config.ALLOWED_CLIENTS
+    if (external or client not in allowed) \
             and not request.url.path.startswith(PUBLIC_PATHS):
         return PlainTextResponse("Not available remotely.", status_code=403)
     response = await call_next(request)

@@ -44,3 +44,7 @@ SCOPES = [
 ]
 
 UPLOAD_DIR = ROOT / "data" / "uploads"
+
+# Other computers allowed to use the dashboard (comma-separated IPs), e.g. a second laptop on the
+# home network. Empty = this PC only. When set, run.ps1 listens on the network.
+ALLOWED_CLIENTS = {ip.strip() for ip in _get("ALLOWED_CLIENTS").split(",") if ip.strip()}

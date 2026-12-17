@@ -15,6 +15,10 @@ http://localhost:8000. Overview of code and tabs: README.md. Meta setup: docs/ME
 - Commit messages end with a `Co-Authored-By: Claude …` line. Push to origin/main
   (github.com/youthanasia/IGAPIHub).
 
+- The dashboard runs on John's other laptop (192.168.0.175). With `ALLOWED_CLIENTS=192.168.0.6` in
+  its `.env`, Claude on the dev laptop (192.168.0.6) can reach it at http://192.168.0.175:8000.
+  Read-only checks are fine; don't publish, delete or reply to comments without John asking.
+
 ## Meta API facts learned the hard way (Dec 2026)
 
 - New Meta apps no longer get "API setup with Instagram login"; only **Unified login**, which
