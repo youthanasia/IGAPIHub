@@ -1,4 +1,4 @@
-// Live Instagram tabs: Overview, Content, Comments, Publish, Settings.
+// Live Instagram tabs: Overview, Content, Post insights, Comments, Publish, Settings.
 // Reuses $, esc, api, stat, userLink, fmtDate from app.js.
 
 let igStatus = { connected: false };
@@ -12,7 +12,7 @@ async function loadStatus() {
 }
 
 // Load a tab's data when it's opened (charts need a visible container to size themselves).
-const loaders = { overview: loadOverview, content: loadContent, comments: loadComments, publish: loadPublish, settings: loadSettings };
+const loaders = { overview: loadOverview, content: loadContent, posts: loadPostInsights, comments: loadComments, publish: loadPublish, settings: loadSettings };
 const loaded = new Set();
 function openTab(name, force = false) {
   if (loaders[name] && (force || !loaded.has(name))) {
@@ -30,8 +30,10 @@ document.addEventListener("click", (e) => {
 let igHistory = null;
 
 async function loadOverview() {
+  loadSummary().catch((e) => console.error(e));   // stored data only: works offline too
   await loadStatus();
   if (!igStatus.connected) { $("#ov-stats").innerHTML = ""; return; }
+  loadAudience().catch((e) => console.error(e));
   igHistory = await api("/api/ig/history?days=90");
   if (!igHistory.days.length) {
     $("#ov-synced").textContent = "Syncing…";
@@ -102,6 +104,61 @@ window.addEventListener("resize", () => {
   resizeTimer = setTimeout(() => igHistory && $("#tab-overview").classList.contains("active") && renderOverview(), 200);
 });
 
+// ------------------------------------------------------------ weekly summary
+const pct = (a, b) => (a == null || !b ? null : Math.round((100 * (a - b)) / b));
+const change = (a, b) => { const p = pct(a, b); return p == null ? "" : `${p >= 0 ? "+" : ""}${p}% vs last week`; };
+
+async function loadSummary() {
+  const s = await api("/api/summary");
+  const t = s.this_week, l = s.last_week;
+  const fmtShort = (d) => new Date(d + "T00:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  $("#wk-range").textContent = `${fmtShort(s.range[0])} – ${fmtShort(s.range[1])}`;
+  const net = t.follows == null ? null : t.follows - (t.unfollows || 0);
+  const netLast = l.follows == null ? null : l.follows - (l.unfollows || 0);
+  const fb = s.follow_back.latest, fbPrev = s.follow_back.previous;
+  $("#wk-stats").innerHTML =
+    stat("Followers gained", n(t.follows), change(t.follows, l.follows)) +
+    stat("Unfollowed you", n(t.unfollows), l.unfollows == null ? "" : `${n(l.unfollows)} the week before`) +
+    stat("Net", net == null ? "—" : (net >= 0 ? "+" : "") + n(net), netLast == null ? "" : `${netLast >= 0 ? "+" : ""}${n(netLast)} the week before`) +
+    stat("Reach", n(t.reach), change(t.reach, l.reach)) +
+    stat("Follow-back rate", fb ? `${fb.rate}%` : "—", fb ? (fbPrev ? `${fbPrev.rate}% the week before` : "of accounts you followed") : "needs an export");
+  const notes = [];
+  const bp = s.best_post;
+  if (bp?.post) notes.push(`Best post this week: <a href="${esc(bp.post.permalink)}" target="_blank" rel="noopener">“${esc(bp.post.caption || "untitled")}”</a> with ${n(bp.post.reach)} reach (${bp.posts_this_week} post${bp.posts_this_week === 1 ? "" : "s"} this week).`);
+  else if (bp) notes.push("No posts in the last 7 days.");
+  if (s.comments) notes.push(`<b>${s.comments.waiting}</b> comment${s.comments.waiting === 1 ? "" : "s"} waiting for a reply <a href="#" data-goto="comments">Open Comments</a>`);
+  notes.push(`Unfollow list: ${s.unfollow.done_today} of ${s.unfollow.per_day} done today <a href="#" data-goto="nfb">Open list</a>`);
+  const exportDays = s.last_export ? Math.floor((Date.now() - new Date(s.last_export.includes("+") || s.last_export.endsWith("Z") ? s.last_export : s.last_export + "Z")) / 86400000) : null;
+  if (exportDays == null || exportDays >= 7) notes.push(`<span class="tag warn">reminder</span> ${exportDays == null ? "No export uploaded yet." : `Last export is ${exportDays} days old.`} <a href="#" data-goto="changes">Upload a new one</a> to see who left.`);
+  $("#wk-notes").innerHTML = notes.map((x) => `<p class="wk-note">${x}</p>`).join("");
+}
+
+// ------------------------------------------------------------ audience
+const GENDER = { F: "Women", M: "Men", U: "Not given" };
+let regionNames = null;
+try { regionNames = new Intl.DisplayNames(undefined, { type: "region" }); } catch { /* old browser: show codes */ }
+
+async function loadAudience(refresh = false) {
+  $("#aud-msg").textContent = refresh ? "Fetching…" : "";
+  try {
+    const a = await api(`/api/ig/audience${refresh ? "?refresh=true" : ""}`);
+    const b = a.breakdowns || {};
+    const total = (rows) => rows.reduce((x, r) => x + r.value, 0) || 1;
+    const share = (rows) => (v) => `${Math.round((100 * v) / total(rows))}%`;
+    const top = (rows, label, k = 10) => rows.slice(0, k).map((r) => ({ label: label(r.key), value: r.value }));
+    const country = b.country || [], city = b.city || [], ageRows = b.age || [], gender = b.gender || [];
+    Charts.hbars($("#aud-country"), top(country, (k) => { try { return regionNames?.of(k) || k; } catch { return k; } }), { label: "Countries", format: share(country), empty: "Not available." });
+    Charts.hbars($("#aud-city"), top(city, (k) => k), { label: "Cities", format: share(city), empty: "Not available." });
+    const ageSorted = [...ageRows].sort((x, y) => x.key.localeCompare(y.key));
+    Charts.hbars($("#aud-age"), top(ageSorted, (k) => k, 20), { label: "Age", format: share(ageRows), empty: "Not available." });
+    Charts.hbars($("#aud-gender"), top(gender, (k) => GENDER[k] || k), { label: "Gender", format: share(gender), empty: "Not available." });
+    const errs = Object.entries(a.errors || {});
+    $("#aud-errors").textContent = errs.length ? `Some breakdowns unavailable: ${errs.map(([k, v]) => `${k} (${v})`).join("; ")}` : "";
+    $("#aud-msg").textContent = updatedAgo(a.fetched_at);
+  } catch (e) { $("#aud-errors").textContent = e.message; $("#aud-msg").textContent = ""; }
+}
+$("#aud-refresh").addEventListener("click", () => loadAudience(true));
+
 // ================================================================ Content
 let media = [];
 
@@ -149,6 +206,7 @@ function renderContent() {
   const at = (m, k) => n(m.reach_at?.[k]);
   $("#ct-table tbody").innerHTML = rows.map((m) => `<tr class="${m.excluded ? "excluded" : ""}">
     <td><input type="checkbox" data-rank="${esc(m.id)}" ${m.excluded ? "" : "checked"} title="Include in ranking"></td>
+    <td>${m.media_product_type === "REELS" ? `<input type="checkbox" data-trial="${esc(m.id)}" ${m.trial ? "checked" : ""} title="Trial reel">` : ""}</td>
     <td><a href="${esc(m.permalink)}" target="_blank" rel="noopener"><img class="thumb" loading="lazy" src="${esc(m.thumbnail_url || m.media_url || "")}" alt=""></a></td>
     <td><div class="caption" title="${esc(m.caption)}">${esc(m.caption || "(no caption)")}</div>
       <div class="hint">${m.media_product_type === "REELS" ? "Reel" : m.media_type === "CAROUSEL_ALBUM" ? "Carousel" : "Post"} · ${fmtDate(m.timestamp.replace("+0000", "Z"))}</div></td>
@@ -158,11 +216,19 @@ function renderContent() {
     <td class="num">${i(m, "follows")}</td>
     <td class="num">${m.engagement_rate == null ? "—" : m.engagement_rate + "%"}</td>
     <td class="num">${m.insights?.ig_reels_avg_watch_time == null ? "—" : (m.insights.ig_reels_avg_watch_time / 1000).toFixed(1) + "s"}</td>
-  </tr>`).join("") || `<tr><td colspan="15" class="hint">No posts found.</td></tr>`;
+  </tr>`).join("") || `<tr><td colspan="16" class="hint">No posts found.</td></tr>`;
 }
 $("#ct-type").addEventListener("change", renderContent);
 $("#ct-show-excluded").addEventListener("change", renderContent);
 $("#ct-table").addEventListener("change", async (e) => {
+  const tid = e.target.dataset.trial;
+  if (tid) {
+    const m = media.find((x) => x.id === tid);
+    m.trial = e.target.checked;
+    try { await api(`/api/ig/media/${encodeURIComponent(tid)}/trial?trial=${m.trial}`, { method: "POST" }); }
+    catch (err) { alert(err.message); m.trial = !m.trial; e.target.checked = m.trial; }
+    return;
+  }
   const id = e.target.dataset.rank;
   if (!id) return;
   const m = media.find((x) => x.id === id);
@@ -174,12 +240,134 @@ $("#ct-table").addEventListener("change", async (e) => {
 $("#ct-sort").addEventListener("change", renderContent);
 $("#ct-refresh").addEventListener("click", () => loadContent(true));
 
+// ================================================================ Post insights
+const median = (xs) => {
+  const v = xs.filter((x) => x != null).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const m = Math.floor(v.length / 2);
+  return v.length % 2 ? v[m] : Math.round((v[m - 1] + v[m]) / 2);
+};
+const postedAt = (m) => new Date(m.timestamp.replace("+0000", "Z"));
+
+async function loadPostInsights() {
+  await loadStatus();
+  if (!igStatus.connected) return;
+  if (!media.length) media = (await api("/api/ig/media?limit=50")).media;   // served from cache when fresh
+  if (!analysisData) analysisData = await api("/api/analysis");
+  renderTrials(); renderBestTime(); renderHashtags();
+}
+
+function renderTrials() {
+  const reels = media.filter((m) => m.media_product_type === "REELS");
+  const trials = reels.filter((m) => m.trial);
+  const normal = reels.filter((m) => !m.trial && !m.excluded);
+  const at = (m, metric, age) => m.at_ages?.[metric]?.[age] ?? null;
+  const cols = [["views", "24h"], ["views", "3d"], ["views", "7d"], ["reach", "24h"], ["reach", "3d"], ["reach", "7d"]];
+  const base = cols.map(([metric, age]) => median(normal.map((m) => at(m, metric, age))));
+  const baseNow = median(normal.map((m) => m.insights?.views));
+  const vs = (v, b) => (v == null || !b ? "" : `<div class="hint" style="margin:0">${(v / b).toFixed(1)}× normal</div>`);
+  const rows = trials.map((m) => `<tr>
+    <td><a href="${esc(m.permalink)}" target="_blank" rel="noopener"><img class="thumb" loading="lazy" src="${esc(m.thumbnail_url || m.media_url || "")}" alt=""></a></td>
+    <td><div class="caption">${esc(m.caption || "(no caption)")}</div><div class="hint">${fmtDate(m.timestamp.replace("+0000", "Z"))}</div></td>
+    ${cols.map(([metric, age], i) => `<td class="num">${n(at(m, metric, age))}${vs(at(m, metric, age), base[i])}</td>`).join("")}
+    <td class="num">${n(m.insights?.views)}${vs(m.insights?.views, baseNow)}</td></tr>`).join("");
+  $("#tr-table tbody").innerHTML = (rows || `<tr><td></td><td colspan="8" class="hint">No trial reels marked yet. Tick <b>Trial</b> next to them on the Content tab.</td></tr>`) +
+    `<tr class="summary-row"><td></td><td><b>Normal reels</b><div class="hint">median of ${normal.length}</div></td>
+      ${base.map((v) => `<td class="num"><b>${n(v)}</b></td>`).join("")}<td class="num"><b>${n(baseNow)}</b></td></tr>`;
+}
+
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+function renderBestTime() {
+  const posts = media.filter((m) => !m.excluded && m.insights?.reach != null);
+  const slot = (label, list) => ({ label, value: median(list.map((m) => m.insights.reach)), posts: list.length });
+  const byDay = WEEKDAYS.map((d, i) => slot(d, posts.filter((m) => (postedAt(m).getDay() + 6) % 7 === i)));
+  const blocks = Array.from({ length: 8 }, (_, i) => i * 3);
+  const hh = (h) => String(h).padStart(2, "0") + ":00";
+  const h2 = (h) => String(h).padStart(2, "0");
+  const byTime = blocks.map((h) => slot(`${h2(h)}–${h2(h + 3)}`, posts.filter((m) => Math.floor(postedAt(m).getHours() / 3) * 3 === h)));
+  const tip = (r) => r.posts ? `<div>Median reach: ${n(r.value)}</div><div>${r.posts} post${r.posts === 1 ? "" : "s"}</div>` : "<div>No posts</div>";
+  const opts = { key: "value", label: "Median reach", labelOf: (r) => r.label, tip, empty: "No posts with reach yet." };
+  Charts.bars($("#chart-bt-day"), byDay, { ...opts, category: "Day" });
+  Charts.bars($("#chart-bt-time"), byTime, { ...opts, category: "Time" });
+
+  const times = analysisData?.follow_times || [];
+  const byHour = Array.from({ length: 24 }, (_, h) => ({ label: hh(h), value: 0 }));
+  times.forEach((t) => byHour[new Date(t * 1000).getHours()].value++);
+  Charts.bars($("#chart-bt-follow"), times.length ? byHour : [], {
+    key: "value", label: "Followers", category: "Hour", labelOf: (r) => r.label,
+    empty: "Upload an export (Follower changes tab) to see when people follow you." });
+
+  const best = (rows) => rows.filter((r) => r.posts >= 2).sort((a, b) => b.value - a.value)[0];
+  const bd = best(byDay), bt = best(byTime);
+  const peak = times.length ? byHour.reduce((a, b) => (b.value > a.value ? b : a)) : null;
+  const sentences = [];
+  if (bd) sentences.push(`Posts made on a <b>${bd.label}</b> do best (median reach ${n(bd.value)} over ${bd.posts} posts).`);
+  if (bt) sentences.push(`By time of day, <b>${bt.label}:00</b> does best (median reach ${n(bt.value)} over ${bt.posts} posts).`);
+  if (!bd && !bt) sentences.push("Not enough posts per day or time slot yet to compare (needs 2+ in a slot).");
+  if (peak) sentences.push(`Most people follow you around <b>${peak.label}</b>, so posting an hour or two before that gives a reel time to get going.`);
+  $("#bt-insight").innerHTML = sentences.join(" ");
+}
+
+function renderHashtags() {
+  const posts = media.filter((m) => !m.excluded && m.insights?.reach != null);
+  const overall = median(posts.map((m) => m.insights.reach));
+  const tags = {};
+  for (const m of posts) {
+    const found = new Set(((m.caption || "").toLowerCase().match(/#[\p{L}\p{N}_]+/gu)) || []);
+    found.forEach((t) => (tags[t] ||= []).push(m.insights.reach));
+  }
+  const rows = Object.entries(tags).filter(([, r]) => r.length >= 2)
+    .map(([tag, r]) => ({ tag, posts: r.length, med: median(r) })).sort((a, b) => b.med - a.med);
+  const used = Object.keys(tags).length;
+  $("#ht-insight").innerHTML = rows.length
+    ? `Your median reach is <b>${n(overall)}</b> across ${posts.length} posts.` +
+      (used > rows.length ? ` ${used - rows.length} hashtag${used - rows.length === 1 ? " was" : "s were"} only used once and ${used - rows.length === 1 ? "isn't" : "aren't"} listed.` : "")
+    : "";
+  $("#ht-table tbody").innerHTML = rows.map((r) => {
+    const p = pct(r.med, overall);
+    return `<tr><td><a href="https://www.instagram.com/explore/tags/${encodeURIComponent(r.tag.slice(1))}/" target="_blank" rel="noopener">${esc(r.tag)}</a></td>
+      <td class="num">${r.posts}</td><td class="num">${n(r.med)}</td>
+      <td class="num">${p == null ? "—" : `${p >= 0 ? "+" : ""}${p}%`}</td></tr>`;
+  }).join("") || `<tr><td colspan="4" class="hint">${posts.length ? "No hashtag is used on 2 or more posts yet." : "No posts with reach yet."}</td></tr>`;
+}
+
+document.querySelector('.tab[data-tab="posts"]').addEventListener("click", () => {
+  if (loaded.has("posts") && media.length) { renderTrials(); renderBestTime(); renderHashtags(); }
+});
+
 // ================================================================ Comments
 let comments = [];
 
 let commentsFetchedAt = null;
+let savedReplies = [];
+
+async function loadSavedReplies() {
+  savedReplies = await api("/api/replies");
+  $("#sr-list").innerHTML = savedReplies.map((r) =>
+    `<span class="chip" title="${esc(r.text)}">${esc(r.text)}<button class="link x" data-del-reply="${r.id}" title="Delete">✕</button></span>`).join("")
+    || '<span class="hint">No saved replies yet.</span>';
+}
+
+$("#sr-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/api/replies", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: $("#sr-text").value }) });
+    $("#sr-text").value = "";
+    await loadSavedReplies();
+    renderComments();
+  } catch (err) { alert(err.message); }
+});
+$("#sr-list").addEventListener("click", async (e) => {
+  const id = e.target.dataset.delReply;
+  if (!id) return;
+  await api(`/api/replies/${id}`, { method: "DELETE" });
+  await loadSavedReplies();
+  renderComments();
+});
+
 async function loadComments(refresh = false) {
   await loadStatus();
+  loadSavedReplies().then(() => comments.length && renderComments()).catch((e) => console.error(e));
   if (!igStatus.connected) return;
   $("#cm-msg").textContent = refresh ? "Fetching comments…" : "Loading…";
   try {
@@ -201,6 +389,8 @@ function renderComments() {
           ${c.answered ? '<span class="tag">replied</span>' : ""}${c.handled ? '<span class="tag">done</span>' : ""}${c.hidden ? '<span class="tag">hidden</span>' : ""}</div>
         <div class="text">${esc(c.text)}</div>
         ${c.replies.length ? `<div class="replies">${c.replies.map((r) => `<div><b>@${esc(r.username)}</b> ${esc(r.text)}</div>`).join("")}</div>` : ""}
+        ${savedReplies.length && !c.answered ? `<div class="chips">${savedReplies.map((r) =>
+          `<button class="chip" data-saved-reply="${r.id}" title="${esc(r.text)}">${esc(r.text)}</button>`).join("")}</div>` : ""}
         <div class="actions">
           <input placeholder="Reply…" data-reply-input>
           <button data-act="reply">Reply</button>
@@ -215,6 +405,16 @@ $("#cm-filter").addEventListener("change", renderComments);
 $("#cm-refresh").addEventListener("click", () => loadComments(true));
 
 $("#cm-list").addEventListener("click", async (e) => {
+  const sid = e.target.dataset.savedReply;
+  if (sid) {
+    const box = e.target.closest("[data-cid]");
+    const c = comments.find((x) => x.id === box.dataset.cid);
+    const r = savedReplies.find((x) => String(x.id) === sid);
+    const input = box.querySelector("[data-reply-input]");
+    input.value = r.text.replaceAll("{name}", `@${c.username}`);
+    input.focus();
+    return;
+  }
   const act = e.target.dataset.act;
   if (!act) return;
   const box = e.target.closest("[data-cid]");

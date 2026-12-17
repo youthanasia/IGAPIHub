@@ -45,8 +45,23 @@ async function loadSnapshots() {
       stat("Following", latest.following.toLocaleString()) +
       stat("Ratio", (latest.followers / Math.max(latest.following, 1)).toFixed(2), "followers per following")
     : "";
+  exportReminder();
   await loadChanges();
 }
+
+// A second export is what shows who left: nudge after a week.
+const EXPORT_EVERY_DAYS = 7;
+function exportReminder() {
+  const box = $("#export-reminder");
+  const latest = snapshots[0];
+  const days = latest ? Math.floor((Date.now() - new Date(fmtIso(latest.taken_at))) / 86400000) : null;
+  if (latest && days < EXPORT_EVERY_DAYS) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = latest
+    ? `Your last export is <b>${days} days old</b>. Request a new one (Followers and following, All time) and upload it here to see who unfollowed and who stayed.`
+    : "No export uploaded yet. Upload one below to see who doesn't follow you back.";
+}
+const fmtIso = (iso) => (iso.endsWith("Z") || iso.includes("+") ? iso : iso + "Z");
 
 function listBox(title, items, render = userLink, note = "") {
   return `<div class="list"><h3>${esc(title)} <span class="count">${items.length}</span></h3>
@@ -71,7 +86,7 @@ async function loadChanges() {
   }
   $("#changes").innerHTML = html;
   nfb = c.not_following_back || [];
-  await Promise.all([loadLookups(), loadAnalysis()]);
+  await Promise.all([loadLookups(), loadAnalysis(), loadUnfollow()]);
 }
 
 // ------------------------------------------- not following back (+ follower counts)
@@ -125,7 +140,59 @@ $("#nfb-lookup").addEventListener("click", async () => {
     }
     msg.className = "msg ok"; msg.textContent = "Done.";
   } catch (e) { msg.className = "msg error"; msg.textContent = e.message; }
-  finally { btn.disabled = false; }
+  finally { btn.disabled = false; loadUnfollow(); }
+});
+
+// ------------------------------------------------------- daily unfollow list
+let unfollow = null;
+const fmtDay = (t) => t ? new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—";
+
+async function loadUnfollow() {
+  unfollow = await api("/api/unfollow");
+  renderUnfollow();
+}
+
+function renderUnfollow() {
+  const u = unfollow;
+  if (document.activeElement !== $("#uf-per-day")) $("#uf-per-day").value = u.per_day;
+  if (!u.available) {
+    $("#uf-count").textContent = "";
+    $("#uf-table tbody").innerHTML = `<tr><td colspan="5" class="hint">Upload an export to get a daily list.</td></tr>`;
+    return;
+  }
+  $("#uf-count").textContent = `${u.done_today} of ${u.items.length} done today · ${u.left_after_today} more after today · ${u.done_total} done in total`;
+  const followers = (r) => r.personal ? '<span class="hint">personal</span>' : r.followers == null ? "—" : r.followers.toLocaleString();
+  $("#uf-table tbody").innerHTML = u.items.map((r) => `<tr class="${r.status === "done" ? "done" : ""}" data-uf="${esc(r.username)}">
+    <td>${userLink(r.username)}${(r.followers || 0) >= 10000 ? ' <span class="tag warn">big page</span>' : ""}</td>
+    <td>${fmtDay(r.since)}</td><td class="num">${followers(r)}</td><td>${esc(r.name || "")}</td>
+    <td class="row small" style="justify-content:flex-end">${r.status === "done"
+      ? '<button data-uf-act="undo">Undo</button>'
+      : '<button data-uf-act="done">Done</button><button data-uf-act="keep" title="Never suggest this account">Keep</button>'}</td></tr>`).join("")
+    || `<tr><td colspan="5" class="hint">Nothing left to unfollow. Everyone you followed 2+ days ago follows you back, or is kept.</td></tr>`;
+  $("#uf-kept summary").textContent = `Kept accounts (${u.kept.length})`;
+  $("#uf-kept-list").innerHTML = u.kept.length
+    ? `<div class="chips" style="margin-top:8px">${u.kept.map((r) => `<span class="chip" data-uf="${esc(r.username)}">@${esc(r.username)}<button class="link x" data-uf-act="undo" title="Suggest again">✕</button></span>`).join("")}</div>`
+    : '<p class="hint">None. Press Keep on an account to stop it being suggested.</p>';
+}
+
+document.addEventListener("click", async (e) => {
+  const act = e.target.dataset.ufAct;
+  if (!act) return;
+  const username = e.target.closest("[data-uf]").dataset.uf;
+  e.target.disabled = true;
+  try {
+    await api(`/api/unfollow/${encodeURIComponent(username)}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: act === "undo" ? null : act }),
+    });
+    await loadUnfollow();
+  } catch (err) { $("#uf-msg").className = "msg error"; $("#uf-msg").textContent = err.message; e.target.disabled = false; }
+});
+$("#uf-per-day").addEventListener("change", async (e) => {
+  try {
+    await api("/api/unfollow-settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ per_day: +e.target.value }) });
+    await loadUnfollow();
+  } catch (err) { $("#uf-msg").className = "msg error"; $("#uf-msg").textContent = err.message; }
 });
 
 $("#older").addEventListener("change", loadChanges);
@@ -252,8 +319,10 @@ async function lookupMissing(usernames, msgEl, onProgress) {
   msgEl.className = "msg ok"; msgEl.textContent = "Done.";
 }
 
+let analysisData = null;   // also used by the Post insights tab (when people followed)
 async function loadAnalysis() {
   const a = await api("/api/analysis");
+  analysisData = a;
   if (!a.available) {
     $("#an-stats").innerHTML = "";
     $("#an-note").textContent = a.reason || "Upload an export to see this.";

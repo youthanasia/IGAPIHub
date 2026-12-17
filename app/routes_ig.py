@@ -121,6 +121,20 @@ async def media(limit: int = 50, refresh: bool = False):
         raise _wrap(exc)
 
 
+@router.post("/api/ig/media/{mid}/trial")
+def trial_media(mid: str, trial: bool = True):
+    services.set_trial(mid, trial)
+    return {"ok": True}
+
+
+@router.get("/api/ig/audience")
+async def audience(refresh: bool = False):
+    try:
+        return await services.audience(refresh)
+    except Exception as exc:
+        raise _wrap(exc)
+
+
 @router.post("/api/ig/media/{mid}/exclude")
 def exclude_media(mid: str, excluded: bool = True):
     services.set_excluded(mid, excluded)

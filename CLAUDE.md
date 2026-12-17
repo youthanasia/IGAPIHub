@@ -15,6 +15,13 @@ http://localhost:8000. Overview of code and tabs: README.md. Meta setup: docs/ME
 - Commit messages end with a `Co-Authored-By: Claude …` line. Push to origin/main
   (github.com/youthanasia/IGAPIHub).
 
+- Caching: post list 1h, post insights 6h, comments 30 min, audience 24h, follower lookups 7 days
+  (`api_cache`, `media_cache`, `account_lookup`). Refresh buttons bypass. Replying/hiding/deleting
+  clears the comment cache; publishing clears the post list.
+- Tasks #990–#997 (Dec 2026): unfollow list, trial tracker, audience, best time, hashtags, saved
+  replies, weekly summary, export reminder. Audience (`follower_demographics`) is untested on the
+  real account; it retries with `timeframe=this_month` if the plain call is rejected.
+
 - The dashboard runs on John's other laptop (192.168.0.175). With `ALLOWED_CLIENTS=192.168.0.6` in
   its `.env`, Claude on the dev laptop (192.168.0.6) can reach it at http://192.168.0.175:8000.
   Read-only checks are fine; don't publish, delete or reply to comments without John asking.

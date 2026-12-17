@@ -1,10 +1,11 @@
-// Minimal SVG charts: line (one series), bars (one series), diverging bars (up/down).
+// Minimal SVG charts: line (one series), bars (one series), diverging bars (up/down), labelled horizontal bars.
 // Each chart has a hover tooltip and a "Show table" view so values never rely on the chart alone.
 
 const Charts = (() => {
   const NS = "http://www.w3.org/2000/svg";
   const M = { top: 14, right: 16, bottom: 26, left: 44 };
   const H = 220;
+  const escH = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const fmt = (v) => (v == null ? "—" : Number(v).toLocaleString());
   const fmtDay = (d) => new Date(d + "T00:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
@@ -21,17 +22,18 @@ const Charts = (() => {
     const step0 = span / count;
     const mag = 10 ** Math.floor(Math.log10(step0));
     // Counts are whole numbers: never use fractional steps.
-    const step = Math.max(1, [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= count) || 10 * mag);
+    const step = Math.max(1, [1, 2, 2.5, 5, 10].map((m) => m * mag).filter((s) => s < 1 || Number.isInteger(s))
+      .find((s) => span / s <= count) || 10 * mag);
     const lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step;
     const ticks = [];
     for (let t = lo; t <= hi + step / 2; t += step) ticks.push(Math.round(t * 1e6) / 1e6);
     return ticks;
   }
 
-  function frame(container, rows, legend) {
+  function frame(container, rows, legend, empty) {
     container.innerHTML = "";
     if (!rows.length) {
-      container.innerHTML = `<p class="hint">No data yet. It appears after the first sync.</p>`;
+      container.innerHTML = `<p class="hint">${empty || "No data yet. It appears after the first sync."}</p>`;
       return null;
     }
     if (legend) {
@@ -49,7 +51,7 @@ const Charts = (() => {
     tip.className = "chart-tip";
     tip.hidden = true;
     wrap.appendChild(tip);
-    return { svg, tip, W, wrap, iw: W - M.left - M.right, ih: H - M.top - M.bottom };
+    return { svg, tip, W, wrap, iw: W - M.left - M.right, ih: H - M.top - M.bottom, labelOf: (r) => fmtDay(r.day) };
   }
 
   function axes(f, rows, y, ticks, abs = false) {
@@ -59,19 +61,21 @@ const Charts = (() => {
       el("line", { x1: M.left, x2: f.W - M.right, y1: yy, y2: yy, class: t === 0 ? "axis-zero" : "grid" }, g);
       el("text", { x: M.left - 6, y: yy + 4, "text-anchor": "end", class: "tick" }, g).textContent = fmt(abs ? Math.abs(t) : t);
     }
-    // ~6 date labels
-    const every = Math.max(1, Math.ceil(rows.length / 6));
+    // ~6 date labels (category charts with few bars label every bar)
+    const every = Math.max(1, Math.ceil(rows.length / (f.category ? 8 : 6)));
     rows.forEach((r, i) => {
       if (i % every) return;
-      el("text", { x: f.x(i), y: H - 6, "text-anchor": "middle", class: "tick" }, g).textContent = fmtDay(r.day);
+      el("text", { x: f.x(i), y: H - 6, "text-anchor": "middle", class: "tick" }, g).textContent = f.labelOf(r);
     });
   }
 
-  function tableToggle(container, rows, cols) {
+  function tableToggle(container, rows, cols, f = null) {
     const d = document.createElement("details");
     d.className = "chart-table";
-    d.innerHTML = `<summary>Show table</summary><table><thead><tr><th>Day</th>${cols.map((c) => `<th class="num">${c.label}</th>`).join("")}</tr></thead>
-      <tbody>${rows.slice().reverse().map((r) => `<tr><td>${fmtDay(r.day)}</td>${cols.map((c) => `<td class="num">${fmt(r[c.key])}${c.note && c.note(r) ? " *" : ""}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    const labelOf = f?.labelOf || ((r) => fmtDay(r.day));
+    const ordered = f?.category ? rows : rows.slice().reverse();   // days newest first; categories in order
+    d.innerHTML = `<summary>Show table</summary><table><thead><tr><th>${f?.category || "Day"}</th>${cols.map((c) => `<th class="num">${c.label}</th>`).join("")}</tr></thead>
+      <tbody>${ordered.map((r) => `<tr><td>${labelOf(r)}</td>${cols.map((c) => `<td class="num">${fmt(r[c.key])}${c.note && c.note(r) ? " *" : ""}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     container.appendChild(d);
   }
 
@@ -85,7 +89,7 @@ const Charts = (() => {
       const i = Math.min(rows.length - 1, Math.max(0, guide ? Math.round((px - M.left) / (f.iw / Math.max(rows.length - 1, 1))) : Math.floor((px - M.left) / step)));
       const xx = f.x(i);
       if (line) { line.setAttribute("x1", xx); line.setAttribute("x2", xx); line.setAttribute("visibility", "visible"); }
-      f.tip.innerHTML = `<b>${fmtDay(rows[i].day)}</b>${html(rows[i])}`;
+      f.tip.innerHTML = `<b>${f.labelOf(rows[i])}</b>${html(rows[i])}`;
       f.tip.hidden = false;
       const tw = f.tip.offsetWidth;
       f.tip.style.left = `${Math.min(Math.max(xx - tw / 2, 0), f.W - tw)}px`;
@@ -117,10 +121,12 @@ const Charts = (() => {
     }
   }
 
-  function bars(container, rows, { key, label }) {
+  // Vertical bars over days, or over categories: pass `category` (table heading) and `labelOf`.
+  function bars(container, rows, { key, label, category, labelOf, tip, empty }) {
     if (!rows.some((r) => r[key] != null)) rows = [];
-    const f = frame(container, rows);
+    const f = frame(container, rows, null, empty);
     if (!f) return;
+    if (category) Object.assign(f, { category, labelOf });
     const ticks = niceTicks(0, Math.max(...rows.map((r) => r[key] || 0), 1));
     const y1 = ticks[ticks.length - 1];
     const y = (v) => M.top + f.ih - (v / y1) * f.ih;
@@ -132,8 +138,18 @@ const Charts = (() => {
       const h = Math.max(0, y(0) - y(r[key] || 0));
       if (h > 0) el("path", { d: roundedBar(f.x(i) - bw / 2, y(r[key]), bw, h, "up"), class: "bar-1" }, f.svg);
     });
-    hover(f, rows, (r) => `<div>${label}: ${fmt(r[key])}</div>`, false);
-    tableToggle(container, rows, [{ key, label }]);
+    hover(f, rows, tip || ((r) => `<div>${label}: ${fmt(r[key])}</div>`), false);
+    tableToggle(container, rows, [{ key, label }], f);
+  }
+
+  // Horizontal bars with the label and value written out (top-N lists: countries, hashtags).
+  function hbars(container, items, { label, format = fmt, empty = "No data yet." }) {
+    const max = Math.max(...items.map((x) => x.value), 1);
+    container.innerHTML = items.length ? `<div class="hbars" role="list" aria-label="${escH(label)}">${items.map((it) => {
+      return `<div class="hbar" role="listitem" title="${escH(it.label)}: ${format(it.value)}"><span class="hbar-label">${escH(it.label)}</span>
+        <span class="hbar-track"><span class="hbar-fill" style="width:${Math.max(1, (100 * it.value) / max)}%"></span></span>
+        <span class="hbar-value">${format(it.value)}</span></div>`;
+    }).join("")}</div>` : `<p class="hint">${empty}</p>`;
   }
 
   function diverging(container, rows, { upKey, upLabel, downKey, downLabel }) {
@@ -169,5 +185,5 @@ const Charts = (() => {
     return `M${x},${y}V${y + h - r}Q${x},${y + h} ${x + r},${y + h}H${x + w - r}Q${x + w},${y + h} ${x + w},${y + h - r}V${y}Z`;
   }
 
-  return { line, bars, diverging };
+  return { line, bars, diverging, hbars };
 })();

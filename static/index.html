@@ -12,6 +12,7 @@
     <nav>
       <button class="tab active" data-tab="overview">Overview</button>
       <button class="tab" data-tab="content">Content</button>
+      <button class="tab" data-tab="posts">Post insights</button>
       <button class="tab" data-tab="comments">Comments</button>
       <button class="tab" data-tab="publish">Publish</button>
       <button class="tab" data-tab="changes">Follower changes</button>
@@ -25,6 +26,7 @@
   <main>
     <!-- ======================= FOLLOWER CHANGES ======================= -->
     <section id="tab-changes" class="panel">
+      <div class="notice" id="export-reminder" hidden></div>
       <div class="card">
         <h2>Upload an Instagram data export</h2>
         <p class="hint">
@@ -74,6 +76,19 @@
 
     <!-- ======================= NOT FOLLOWING BACK ======================= -->
     <section id="tab-nfb" class="panel">
+      <div class="card" id="uf-card">
+        <div class="row between">
+          <h2>Today's unfollow list <span id="uf-count" class="hint"></span></h2>
+          <label class="row small">Per day <input type="number" id="uf-per-day" min="1" max="200" style="width:5.5em"></label>
+        </div>
+        <p class="hint">Big accounts (10k+ followers) first, since they rarely follow back, then the ones you followed longest ago.
+          Click a name to open their profile, unfollow on Instagram, then press <b>Done</b>. <b>Keep</b> stops suggesting an account (friends, pages you want to follow).
+          A few dozen a day keeps you clear of Instagram's action limits. Run <b>Look up follower counts</b> below so big accounts come first.</p>
+        <p id="uf-msg" class="msg"></p>
+        <table id="uf-table"><thead><tr><th>Account</th><th>You followed</th><th class="num">Followers</th><th>Name</th><th></th></tr></thead><tbody></tbody></table>
+        <details id="uf-kept" class="chart-table"><summary>Kept accounts</summary><div id="uf-kept-list"></div></details>
+      </div>
+
       <div class="card" id="nfb-card">
         <div class="row between">
           <h2>Not following you back <span id="nfb-count" class="hint"></span></h2>
@@ -174,10 +189,27 @@
         <div class="row small"><span id="ov-synced" class="hint"></span><button id="ov-sync">Sync now</button></div>
       </div>
       <p id="ov-errors" class="msg error"></p>
+      <div class="card" id="wk-card">
+        <div class="row between"><h2>This week <span id="wk-range" class="hint"></span></h2></div>
+        <div class="stats" id="wk-stats"></div>
+        <div id="wk-notes"></div>
+      </div>
       <div class="stats" id="ov-stats"></div>
       <div class="card"><h2>Followers</h2><div id="chart-followers" class="chart"></div></div>
       <div class="card"><h2>Follows and unfollows per day</h2><div id="chart-follows" class="chart"></div></div>
       <div class="card"><h2>Accounts reached per day</h2><div id="chart-reach" class="chart"></div></div>
+      <div class="card" id="aud-card">
+        <div class="row between"><h2>Your audience</h2>
+          <div class="row small"><span id="aud-msg" class="hint"></span><button id="aud-refresh">Refresh</button></div></div>
+        <p class="hint">Where your followers are, their age and gender, from Instagram. Use it to pick post times and which accounts to reach out to.</p>
+        <p id="aud-errors" class="msg error"></p>
+        <div class="grid2">
+          <div><h3 class="sub">Countries</h3><div id="aud-country"></div></div>
+          <div><h3 class="sub">Cities</h3><div id="aud-city"></div></div>
+          <div><h3 class="sub">Age</h3><div id="aud-age"></div></div>
+          <div><h3 class="sub">Gender</h3><div id="aud-gender"></div></div>
+        </div>
+      </div>
     </section>
 
     <!-- =========================== CONTENT ============================ -->
@@ -206,12 +238,44 @@
       </div>
       <p class="hint">Totals favour older and pinned posts, so compare reels by <b>reach after 24 hours / 3 days / 7 days</b>.
         Those are recorded every few hours for a post's first week while the dashboard is running, so they fill in for posts made from now on.
-        Untick <b>Rank</b> to leave a post (e.g. a pinned one) out of the ranking. Meta doesn't report follows per reel; missing values show as "—".</p>
+        Untick <b>Rank</b> to leave a post (e.g. a pinned one) out of the ranking. Tick <b>Trial</b> on trial reels to compare them on the Post insights tab. Meta doesn't report follows per reel; missing values show as "—".</p>
       <p id="ct-errors" class="msg error"></p>
       <div class="card"><table id="ct-table"><thead><tr>
-        <th title="Include in ranking">Rank</th><th></th><th>Post</th><th class="num">24h</th><th class="num">3d</th><th class="num">7d</th><th class="num">Reach</th><th class="num">Views</th><th class="num">Likes</th><th class="num">Comments</th>
+        <th title="Include in ranking">Rank</th><th title="Trial reel">Trial</th><th></th><th>Post</th><th class="num">24h</th><th class="num">3d</th><th class="num">7d</th><th class="num">Reach</th><th class="num">Views</th><th class="num">Likes</th><th class="num">Comments</th>
         <th class="num">Shares</th><th class="num">Saves</th><th class="num">Follows</th><th class="num">Eng. rate</th><th class="num">Avg watch</th>
       </tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <!-- ========================= POST INSIGHTS ========================= -->
+    <section id="tab-posts" class="panel">
+      <div class="notice" data-needs-connection hidden>Not connected to Instagram yet. <a href="#" data-goto="settings">Connect in Settings</a>.</div>
+      <div class="card" id="tr-card">
+        <h2>Trial reels vs your normal reels</h2>
+        <p class="hint">Views and reach at the same age: 24 hours, 3 days and 7 days after posting. Mark trial reels with the <b>Trial</b> tickbox on the
+          Content tab (reels published as trials from this dashboard are marked automatically). Ages are recorded every few hours for a post's
+          first week while the dashboard runs, so they fill in for reels posted from now on.</p>
+        <table id="tr-table"><thead><tr><th></th><th>Reel</th><th class="num">Views 24h</th><th class="num">Views 3d</th><th class="num">Views 7d</th>
+          <th class="num">Reach 24h</th><th class="num">Reach 3d</th><th class="num">Reach 7d</th><th class="num">Views now</th></tr></thead><tbody></tbody></table>
+      </div>
+
+      <div class="card" id="bt-card">
+        <h2>Best time to post</h2>
+        <p id="bt-insight" class="hint"></p>
+        <div class="grid2">
+          <div><h3 class="sub">Median reach by day posted</h3><div id="chart-bt-day" class="chart"></div></div>
+          <div><h3 class="sub">Median reach by time posted (your time)</h3><div id="chart-bt-time" class="chart"></div></div>
+        </div>
+        <h3 class="sub" style="margin-top:14px">When people followed you (your time, from your latest export)</h3>
+        <div id="chart-bt-follow" class="chart"></div>
+        <p class="hint">Reach uses each post's total, leaving out posts unticked from <b>Rank</b> (such as a pinned reel). With few posts per slot, treat this as a hint, not a rule.</p>
+      </div>
+
+      <div class="card" id="ht-card">
+        <h2>Hashtags</h2>
+        <p class="hint">Median reach of posts using each hashtag (used on 2 or more posts), against your median for all posts. Posts unticked from <b>Rank</b> are left out.</p>
+        <p id="ht-insight" class="hint"></p>
+        <table id="ht-table"><thead><tr><th>Hashtag</th><th class="num">Posts</th><th class="num">Median reach</th><th class="num">vs your median</th></tr></thead><tbody></tbody></table>
+      </div>
     </section>
 
     <!-- =========================== COMMENTS =========================== -->
@@ -226,6 +290,14 @@
         </div>
         <div class="row small"><span id="cm-msg" class="hint"></span><button id="cm-refresh">Refresh</button></div>
       </div>
+      <details class="card" id="sr-box">
+        <summary><b>Saved replies</b> <span class="hint">click one under a comment to fill the reply box; {name} becomes their @username</span></summary>
+        <div id="sr-list" class="chips" style="margin-top:10px"></div>
+        <form id="sr-form" class="row" style="margin-top:10px">
+          <input id="sr-text" placeholder="e.g. Thanks {name}, glad you liked it 🤘" style="flex:1">
+          <button type="submit">Save reply</button>
+        </form>
+      </details>
       <div id="cm-list"></div>
     </section>
 

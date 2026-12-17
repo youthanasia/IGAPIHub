@@ -116,3 +116,22 @@ tr.excluded td { opacity: .45; }
 
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; margin-top: 8px; }
 h3.sub { font-size: 13px; font-weight: 600; margin: 0 0 6px; color: var(--muted); }
+
+/* labelled horizontal bars (audience, hashtags) */
+.hbars { display: grid; gap: 6px; }
+.hbar { display: grid; grid-template-columns: minmax(90px, 34%) 1fr 64px; align-items: center; gap: 10px; font-size: 13px; }
+.hbar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hbar-track { height: 10px; }
+.hbar-fill { display: block; height: 100%; background: var(--series-1); border-radius: 0 4px 4px 0; }
+.hbar-value { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+
+/* saved replies */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip:hover { border-color: var(--accent); }
+.chip .x { margin-left: 6px; color: var(--muted); }
+#sr-box summary { cursor: pointer; }
+.comment .chips { margin-top: 6px; }
+tr.done td { color: var(--muted); }
+tr.done td a { text-decoration: line-through; }
+.wk-note { font-size: 13px; margin: 6px 0 0; }

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 from contextlib import asynccontextmanager, suppress
 from datetime import date, datetime, timezone
@@ -11,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
 from . import config
-from .db import connect, get_setting, init_db
+from .db import connect, get_setting, init_db, set_settings
 from .exports import ExportError, parse_export
 from .routes_ig import router as ig_router
 from .services import scheduler_loop
@@ -277,6 +278,8 @@ def analysis(snapshot: int | None = None):
         "fans": sorted(fans, key=lambda r: r["since"] or 0, reverse=True),
         "no_follow_back_48h": sorted([r for r in no_follow_back if r["hours"] >= 48], key=lambda r: r["since"]),
         "retention": retention,
+        # when each current follower followed (unix time): the page buckets these by local hour/day
+        "follow_times": sorted(t for t in F.values() if t),
     }
 
 
@@ -363,6 +366,175 @@ def delete_outreach(oid: int):
     with connect() as conn:
         conn.execute("DELETE FROM outreach WHERE id = ?", (oid,))
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- daily unfollow list
+
+DEFAULT_UNFOLLOWS_PER_DAY = 30
+BIG_ACCOUNT = 10_000     # accounts this big rarely follow back: suggest them first
+
+
+class UnfollowMark(BaseModel):
+    status: str | None = None     # done | keep | None (clear)
+
+
+class PerDay(BaseModel):
+    per_day: int
+
+
+def _unfollows_per_day() -> int:
+    return int(get_setting("unfollow_per_day") or DEFAULT_UNFOLLOWS_PER_DAY)
+
+
+@app.get("/api/unfollow")
+def unfollow_list():
+    """Today's batch from 'not following you back' (followed 2+ days ago): big accounts first,
+    then the ones you followed longest ago. Done ones stay ticked for the day, then drop out."""
+    today = date.today().isoformat()
+    per_day = _unfollows_per_day()
+    with connect() as conn:
+        snap = conn.execute("SELECT id FROM snapshots ORDER BY taken_at DESC, id DESC LIMIT 1").fetchone()
+        if not snap:
+            return {"available": False, "per_day": per_day}
+        followers = _members(conn, snap["id"], "follower")
+        following = {r["username"]: r["since"] for r in conn.execute(
+            "SELECT username, since FROM snapshot_members WHERE snapshot_id = ? AND kind = 'following'", (snap["id"],))}
+        marks = {r["username"]: dict(r) for r in conn.execute("SELECT * FROM unfollow_list")}
+        lookups = {r["username"]: dict(r) for r in conn.execute("SELECT * FROM account_lookup")}
+    cutoff = datetime.now(timezone.utc).timestamp() - 48 * 3600
+    candidates = [u for u, since in following.items() if u not in followers and (not since or since <= cutoff)]
+
+    def row(u):
+        lk = lookups.get(u) or {}
+        return {"username": u, "since": following.get(u), "followers": lk.get("followers"),
+                "name": lk.get("name"), "personal": lk.get("status") == "personal",
+                "status": (marks.get(u) or {}).get("status")}
+
+    def priority(u):
+        f = (lookups.get(u) or {}).get("followers") or 0
+        return (0 if f >= BIG_ACCOUNT else 1, -f if f >= BIG_ACCOUNT else 0, following.get(u) or 0)
+
+    done_today = [u for u in candidates if marks.get(u, {}).get("status") == "done" and marks[u]["marked_on"] == today]
+    open_ = sorted((u for u in candidates if u not in marks), key=priority)
+    batch = done_today + open_[:max(0, per_day - len(done_today))]
+    return {
+        "available": True,
+        "per_day": per_day,
+        "done_today": len(done_today),
+        "items": [row(u) for u in batch],
+        "left_after_today": max(0, len(open_) - max(0, per_day - len(done_today))),
+        "done_total": sum(1 for m in marks.values() if m["status"] == "done"),
+        "kept": sorted((row(u) for u in candidates if marks.get(u, {}).get("status") == "keep"),
+                       key=lambda r: r["username"]),
+    }
+
+
+@app.post("/api/unfollow/{username}")
+def mark_unfollow(username: str, body: UnfollowMark):
+    username = username.strip().lstrip("@").lower()
+    with connect() as conn:
+        if body.status is None:
+            conn.execute("DELETE FROM unfollow_list WHERE username = ?", (username,))
+        elif body.status in ("done", "keep"):
+            conn.execute("INSERT INTO unfollow_list (username, status, marked_on) VALUES (?, ?, ?) "
+                         "ON CONFLICT(username) DO UPDATE SET status = excluded.status, marked_on = excluded.marked_on",
+                         (username, body.status, date.today().isoformat()))
+        else:
+            raise HTTPException(400, "status must be done, keep or null")
+    return {"ok": True}
+
+
+@app.post("/api/unfollow-settings")
+def set_unfollow_settings(body: PerDay):
+    if not 1 <= body.per_day <= 200:
+        raise HTTPException(400, "Pick between 1 and 200 a day.")
+    set_settings(unfollow_per_day=body.per_day)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- saved replies
+
+class ReplyTemplate(BaseModel):
+    text: str
+
+
+@app.get("/api/replies")
+def list_replies():
+    with connect() as conn:
+        return [dict(r) for r in conn.execute("SELECT id, text FROM reply_templates ORDER BY id")]
+
+
+@app.post("/api/replies")
+def add_reply(body: ReplyTemplate):
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(400, "Write the reply first.")
+    with connect() as conn:
+        cur = conn.execute("INSERT INTO reply_templates (text) VALUES (?)", (text[:2000],))
+    return {"id": cur.lastrowid}
+
+
+@app.delete("/api/replies/{rid}")
+def delete_reply(rid: int):
+    with connect() as conn:
+        conn.execute("DELETE FROM reply_templates WHERE id = ?", (rid,))
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- weekly summary
+
+@app.get("/api/summary")
+def weekly_summary():
+    """This week (last 7 full days) against the week before. Uses stored data only: no Instagram calls."""
+    from datetime import timedelta
+
+    today = date.today()
+    weeks = [(today - timedelta(days=7), today - timedelta(days=1)),
+             (today - timedelta(days=14), today - timedelta(days=8))]
+    with connect() as conn:
+        def totals(a, b):
+            r = conn.execute("SELECT SUM(new_follows) f, SUM(unfollows) u, SUM(reach) r, SUM(views) v, COUNT(*) n "
+                             "FROM account_daily WHERE day BETWEEN ? AND ?", (a.isoformat(), b.isoformat())).fetchone()
+            return {"follows": r["f"], "unfollows": r["u"], "reach": r["r"], "views": r["v"], "days": r["n"]}
+        this, last = totals(*weeks[0]), totals(*weeks[1])
+        fol = conn.execute("SELECT followers FROM account_daily WHERE followers IS NOT NULL ORDER BY day DESC LIMIT 1").fetchone()
+        cache = {r["key"]: (json.loads(r["data"]), r["fetched_at"]) for r in conn.execute(
+            "SELECT * FROM api_cache WHERE key IN ('media:50', 'comments:25')")}
+        insights = {r["media_id"]: json.loads(r["data"]).get("insights", {}) for r in conn.execute("SELECT * FROM media_cache")}
+        handled = {r["comment_id"] for r in conn.execute("SELECT comment_id FROM comment_state WHERE handled = 1")}
+        snap = conn.execute("SELECT taken_at FROM snapshots ORDER BY taken_at DESC LIMIT 1").fetchone()
+
+    best = None
+    if "media:50" in cache:
+        since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+        recent = [m for m in cache["media:50"][0]
+                  if m["timestamp"].replace("+0000", "+00:00") >= since]
+        for m in recent:
+            reach = (insights.get(m["id"]) or {}).get("reach")
+            if best is None or (reach or 0) > (best["reach"] or 0):
+                best = {"id": m["id"], "caption": (m.get("caption") or "")[:80], "permalink": m.get("permalink"),
+                        "thumbnail_url": m.get("thumbnail_url") or m.get("media_url"), "reach": reach,
+                        "timestamp": m["timestamp"]}
+        best = {"post": best, "posts_this_week": len(recent)}
+
+    comments = None
+    if "comments:25" in cache:
+        items, fetched = cache["comments:25"]
+        comments = {"waiting": sum(1 for c in items if not c.get("answered") and not c.get("hidden")
+                                   and c["id"] not in handled), "fetched_at": fetched}
+
+    a = analysis()
+    rates = [w for w in a.get("weeks", []) if w["followed"] >= 5] if a.get("available") else []
+    return {
+        "followers": fol["followers"] if fol else None,
+        "this_week": this, "last_week": last,
+        "range": [weeks[0][0].isoformat(), weeks[0][1].isoformat()],
+        "best_post": best,
+        "comments": comments,
+        "follow_back": {"latest": rates[-1] if rates else None, "previous": rates[-2] if len(rates) > 1 else None},
+        "unfollow": {"done_today": unfollow_list().get("done_today", 0), "per_day": _unfollows_per_day()},
+        "last_export": snap["taken_at"] if snap else None,
+    }
 
 
 # ---------------------------------------------------------------- frontend

@@ -235,8 +235,8 @@ async def content_ranking(limit: int = 50, refresh: bool = False) -> dict:
         stale_before = (_utcnow() - timedelta(hours=CACHE_HOURS)).strftime("%Y-%m-%d %H:%M:%S")
         out, all_errors = [], {}
         denied = False
-        excluded = excluded_media()
-        reach_at = reach_at_ages([m["id"] for m in media])
+        excluded, trials = excluded_media(), trial_media()
+        at_ages = metrics_at_ages([m["id"] for m in media])
         for m in media:
             cached = cache.get(m["id"])
             if cached and not refresh and cached[1] > stale_before and cached[0].get("insights"):
@@ -266,7 +266,9 @@ async def content_ranking(limit: int = 50, refresh: bool = False) -> dict:
                 **m,
                 "insights": insights,
                 "excluded": m["id"] in excluded,
-                "reach_at": reach_at.get(m["id"], {}),
+                "trial": m["id"] in trials,
+                "reach_at": at_ages.get(m["id"], {}).get("reach", {}),
+                "at_ages": at_ages.get(m["id"], {}),
                 "engagement_rate": round(100 * interactions / reach, 1) if reach else None,
                 # Follows per 1,000 accounts reached: compares posts of different sizes.
                 "follows_per_1k": round(1000 * insights["follows"] / reach, 2)
@@ -304,37 +306,60 @@ async def capture_media_snapshots() -> int:
             with connect() as conn:
                 conn.execute(
                     "INSERT OR REPLACE INTO media_snapshots (media_id, captured_at, age_hours, reach, views, likes, "
-                    "comments, shares, saved) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "comments, shares, saved, follows) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (m["id"], now.isoformat(timespec="seconds"), round(age, 2), ins.get("reach"), ins.get("views"),
                      ins.get("likes", m.get("like_count")), ins.get("comments", m.get("comments_count")),
-                     ins.get("shares"), ins.get("saved")))
+                     ins.get("shares"), ins.get("saved"), ins.get("follows")))
             saved += 1
     return saved
 
 
-def reach_at_ages(media_ids: list[str]) -> dict[str, dict[str, int | None]]:
-    """For each post, reach at 24h / 3d / 7d: the first snapshot at or after that age (within tolerance)."""
+SNAPSHOT_METRICS = ("reach", "views", "shares", "follows")
+
+
+def metrics_at_ages(media_ids: list[str]) -> dict[str, dict[str, dict[str, int | None]]]:
+    """For each post and metric, the value at 24h / 3d / 7d: the first snapshot at or after
+    that age (within tolerance). {media_id: {"reach": {"24h": .., "3d": .., "7d": ..}, "views": {...}}}"""
     if not media_ids:
         return {}
     with connect() as conn:
         rows = conn.execute(
-            f"SELECT media_id, age_hours, reach FROM media_snapshots WHERE media_id IN "
-            f"({','.join('?' for _ in media_ids)}) AND reach IS NOT NULL ORDER BY age_hours", media_ids).fetchall()
+            f"SELECT media_id, age_hours, {', '.join(SNAPSHOT_METRICS)} FROM media_snapshots WHERE media_id IN "
+            f"({','.join('?' for _ in media_ids)}) ORDER BY age_hours", media_ids).fetchall()
     by_media: dict[str, list] = {}
     for r in rows:
-        by_media.setdefault(r["media_id"], []).append((r["age_hours"], r["reach"]))
+        by_media.setdefault(r["media_id"], []).append(r)
     out = {}
     for mid, snaps in by_media.items():
         out[mid] = {}
-        for label, hours in AGES.items():
-            hit = next((reach for age, reach in snaps if hours <= age <= hours + AGE_TOLERANCE_HOURS), None)
-            out[mid][label] = hit
+        for metric in SNAPSHOT_METRICS:
+            out[mid][metric] = {
+                label: next((r[metric] for r in snaps
+                             if hours <= r["age_hours"] <= hours + AGE_TOLERANCE_HOURS and r[metric] is not None), None)
+                for label, hours in AGES.items()}
     return out
 
 
 def excluded_media() -> set[str]:
     with connect() as conn:
         return {r["media_id"] for r in conn.execute("SELECT media_id FROM media_flags WHERE excluded = 1")}
+
+
+def trial_media() -> set[str]:
+    """Reels marked as trial reels by hand, or published as trials from the dashboard
+    (a hand-set flag wins either way)."""
+    with connect() as conn:
+        flags = {r["media_id"]: r["trial"] for r in conn.execute(
+            "SELECT media_id, trial FROM media_flags WHERE trial IS NOT NULL")}
+        published = {r["media_id"] for r in conn.execute(
+            "SELECT media_id FROM scheduled_posts WHERE trial = 1 AND media_id IS NOT NULL")}
+    return {m for m in published if flags.get(m, 1)} | {m for m, t in flags.items() if t}
+
+
+def set_trial(media_id: str, trial: bool) -> None:
+    with connect() as conn:
+        conn.execute("INSERT INTO media_flags (media_id, trial) VALUES (?, ?) "
+                     "ON CONFLICT(media_id) DO UPDATE SET trial = excluded.trial", (media_id, int(trial)))
 
 
 def set_excluded(media_id: str, excluded: bool) -> None:
@@ -389,6 +414,45 @@ async def lookup_accounts(usernames: list[str]) -> dict[str, dict]:
                         "checked_at) VALUES (:username, :followers, :follows, :media, :name, :status, :error, datetime('now'))",
                         row)
     return cached_lookups(usernames)
+
+
+# ================================================================ audience
+
+AUDIENCE_CACHE_MINUTES = 24 * 60
+AUDIENCE_BREAKDOWNS = ("country", "city", "age", "gender")
+
+
+async def audience(refresh: bool = False) -> dict:
+    """Where followers are, their age and gender (follower_demographics). Meta needs 100+ followers."""
+    data, age = (None, None) if refresh else _cache_get("audience", AUDIENCE_CACHE_MINUTES)
+    if data is None:
+        data = {"breakdowns": {}, "errors": {}}
+        async with IG() as ig:
+            for b in AUDIENCE_BREAKDOWNS:
+                params = dict(metric="follower_demographics", period="lifetime", metric_type="total_value", breakdown=b)
+                try:
+                    try:
+                        res = await ig.get(f"{ig.user_id}/insights", **params)
+                    except IGError as exc:
+                        if exc.code in PERMISSION_CODES:
+                            raise
+                        # Some API versions want a timeframe for demographics.
+                        res = await ig.get(f"{ig.user_id}/insights", timeframe="this_month", **params)
+                except IGError as exc:
+                    data["errors"][b] = str(exc)
+                    if exc.code in PERMISSION_CODES:
+                        break
+                    continue
+                rows = []
+                for m in res.get("data", []):
+                    for bd in (m.get("total_value") or {}).get("breakdowns", []):
+                        for r in bd.get("results", []):
+                            rows.append({"key": (r.get("dimension_values") or [""])[0], "value": r.get("value", 0)})
+                data["breakdowns"][b] = sorted(rows, key=lambda r: r["value"], reverse=True)
+        if data["breakdowns"]:  # don't cache a complete failure
+            _cache_put("audience", data)
+        age = 0
+    return {**data, "fetched_at": _fetched_at(age)}
 
 
 # ================================================================ #987 comments

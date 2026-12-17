@@ -39,7 +39,6 @@ CREATE TABLE IF NOT EXISTS outreach (
 );
 CREATE INDEX IF NOT EXISTS idx_outreach_username ON outreach(username);
 
--- key/value store: access token, token expiry, account id, etc.
 -- last answer from the Graph API for a few lists, so opening a tab doesn't call Instagram again
 CREATE TABLE IF NOT EXISTS api_cache (
     key        TEXT PRIMARY KEY,
@@ -47,6 +46,7 @@ CREATE TABLE IF NOT EXISTS api_cache (
     fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- key/value store: access token, token expiry, account id, etc.
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -109,6 +109,19 @@ CREATE TABLE IF NOT EXISTS account_lookup (
     checked_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- daily unfollow list: accounts ticked off (done) or never to suggest (keep)
+CREATE TABLE IF NOT EXISTS unfollow_list (
+    username  TEXT PRIMARY KEY,
+    status    TEXT NOT NULL CHECK (status IN ('done', 'keep')),
+    marked_on TEXT NOT NULL                 -- YYYY-MM-DD (local day of the dashboard)
+);
+
+-- saved replies for the Comments tab
+CREATE TABLE IF NOT EXISTS reply_templates (
+    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    text TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS scheduled_posts (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     kind         TEXT NOT NULL CHECK (kind IN ('IMAGE', 'CAROUSEL', 'REELS', 'STORIES')),
@@ -148,10 +161,21 @@ def set_settings(**values) -> None:
                 )
 
 
+# Columns added after the first release: (table, column, definition).
+MIGRATIONS = [
+    ("media_flags", "trial", "INTEGER"),    # NULL = not set by hand
+    ("media_snapshots", "follows", "INTEGER"),
+]
+
+
 def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with connect() as conn:
         conn.executescript(SCHEMA)
+        for table, column, definition in MIGRATIONS:
+            have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if column not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
 @contextmanager
