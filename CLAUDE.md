@@ -1,0 +1,45 @@
+# IGAPIHub: notes for Claude
+
+Local FastAPI + vanilla-JS dashboard for growing the Instagram account **@r3dlinejohn**
+(Instagram account ID `17841480810318271`). Start with `.\run.ps1` (self-setup), open
+http://localhost:8000. Overview of code and tabs: README.md. Meta setup: docs/META_SETUP.md.
+
+## Working agreements
+
+- John wants Claude to do the work itself (not hand it to the Storyboard relay agents).
+- Task board: Storyboard at http://192.168.0.175:8787/board?project=igapihub (MCP endpoint
+  `/mcp`, tools `create_task`, `update_task`, `claim_task` etc.). Tasks #980–#989 belong to this
+  project; claim as agent `claude-code` and keep statuses/notes current.
+- Never print, log or commit the access token, `.env`, or `data/`. httpx request logging is
+  deliberately silenced in app/main.py because Graph URLs carry the token.
+- Commit messages end with a `Co-Authored-By: Claude …` line. Push to origin/main
+  (github.com/youthanasia/IGAPIHub).
+
+## Meta API facts learned the hard way (Dec 2026)
+
+- New Meta apps no longer get "API setup with Instagram login"; only **Unified login**, which
+  requires a business portfolio. Tokens from it are **Facebook Graph API** tokens (`EAA…`, used on
+  graph.facebook.com), not Instagram-login tokens (graph.instagram.com rejects them: "Cannot parse").
+- `/me` on graph.facebook.com is not the Instagram account; the dashboard addresses the IG account
+  by ID. With no linked Facebook Page, the account couldn't be auto-discovered, so the ID is
+  entered in Settings ("Instagram account ID").
+- The app (Unified login) has two configurations; the selected one (…8282) includes
+  `instagram_manage_insights`. Permissions page shows `instagram_business_*` as "Ready for testing".
+
+## Current status / open problem (task #989)
+
+Working: connection, follower count (710), media list (24 reels), likes/comment counts.
+
+**Open:** every insights call returns `(#10) Application does not have permission for this action`,
+even after regenerating the token. Unknown whether the token actually carries the insights scope:
+- Settings → token info calls `debug_token`. Self-debug fails ("#100 must provide an app access
+  token…"), and the app credentials in `.env` are rejected ("Error validating application. Cannot
+  get application info") — `IG_APP_ID`/`IG_APP_SECRET` are probably the Instagram app ID/secret
+  rather than App settings → Basic App ID/secret. Fix `.env` first, restart, re-save the token.
+- Then: if scopes lack insights → get a token via the configuration's login URL instead of the
+  "Generate token" button. If scopes include insights → check business portfolio asset access
+  (Business settings → Instagram accounts / System users → insights permission for the account).
+
+Untested against the real account so far: comments tab, publishing (do a deliberate test post
+with John's agreement), trial reels (`trial_params` graduation_strategy — unverified param),
+follows/unfollows breakdown mapping (FOLLOWER vs NON_FOLLOWER).
