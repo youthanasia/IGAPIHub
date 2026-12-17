@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Instagram Growth Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>Growth Dashboard</h1>
+    <nav>
+      <button class="tab active" data-tab="changes">Follower changes</button>
+      <button class="tab" data-tab="outreach">Outreach</button>
+      <button class="tab" data-tab="api">Instagram API</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- ======================= FOLLOWER CHANGES ======================= -->
+    <section id="tab-changes" class="panel active">
+      <div class="card">
+        <h2>Upload an Instagram data export</h2>
+        <p class="hint">
+          In Instagram: <b>Settings → Accounts Center → Your information and permissions →
+          Download your information</b>. Choose <b>Some of your information → Followers and following</b>,
+          format <b>JSON</b>, date range <b>All time</b>. Upload the zip here each time you get one.
+        </p>
+        <form id="upload-form" class="row">
+          <input type="file" id="upload-file" accept=".zip" required>
+          <input type="text" id="upload-label" placeholder="Label (optional)">
+          <button type="submit">Upload</button>
+        </form>
+        <p id="upload-msg" class="msg"></p>
+      </div>
+
+      <div class="stats" id="snapshot-stats"></div>
+
+      <div class="card">
+        <div class="row between">
+          <h2>Changes</h2>
+          <div class="row small">
+            <label>From <select id="older"></select></label>
+            <label>To <select id="newer"></select></label>
+          </div>
+        </div>
+        <div id="changes" class="grid"></div>
+      </div>
+
+      <div class="card">
+        <h2>Snapshots</h2>
+        <table id="snapshots"><thead><tr>
+          <th>Uploaded</th><th>Label</th><th>Followers</th><th>Following</th><th></th>
+        </tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+
+    <!-- ========================== OUTREACH ============================ -->
+    <section id="tab-outreach" class="panel">
+      <div class="stats" id="outreach-stats"></div>
+
+      <div class="card">
+        <h2>Log outreach</h2>
+        <form id="outreach-form" class="row wrap">
+          <input id="o-username" placeholder="@username or profile link" required>
+          <input id="o-date" type="date">
+          <select id="o-action">
+            <option value="followed">Followed</option>
+            <option value="commented">Commented</option>
+            <option value="followed+commented">Followed + commented</option>
+            <option value="messaged">Messaged</option>
+          </select>
+          <input id="o-source" placeholder="Where found (reel link, hashtag…)">
+          <input id="o-notes" placeholder="Notes">
+          <button type="submit">Add</button>
+        </form>
+        <p class="hint">Statuses update automatically when you upload a new export:
+          anyone who now follows you becomes <i>followed back</i>, and anyone who later drops off becomes <i>unfollowed</i>.</p>
+      </div>
+
+      <div class="card">
+        <div class="row between">
+          <h2>Contacts</h2>
+          <div class="row small">
+            <input id="o-filter" placeholder="Search…">
+            <select id="o-status-filter">
+              <option value="">All statuses</option>
+              <option value="pending">Pending</option>
+              <option value="followed_back">Followed back</option>
+              <option value="no_response">No response</option>
+              <option value="unfollowed">Unfollowed</option>
+            </select>
+          </div>
+        </div>
+        <table id="outreach"><thead><tr>
+          <th>Date</th><th>Username</th><th>Action</th><th>Source</th><th>Notes</th><th>Status</th><th></th>
+        </tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+
+    <!-- ======================== INSTAGRAM API ========================= -->
+    <section id="tab-api" class="panel">
+      <div class="card">
+        <h2>Coming next: live Instagram data</h2>
+        <p>Once your Meta developer app and access token are set up, this tab will show:</p>
+        <ul>
+          <li>Daily follower count and follows/unfollows</li>
+          <li>Reach, views, shares, saves and <b>follows gained</b> for each reel and post</li>
+          <li>A comments inbox with replies</li>
+          <li>Scheduled publishing, including trial reels</li>
+        </ul>
+        <p class="hint">Requirements: a Professional (Business or Creator) Instagram account and an app at developers.facebook.com.</p>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
