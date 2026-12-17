@@ -50,8 +50,9 @@ function withEstimatedFollowers(days) {
     if (r.followers != null) current = r.followers;
     else if (current != null) { r.followers = current; r.estimated = true; }
     if (current != null) {
-      const net = r.net_change ?? (r.new_follows != null ? r.new_follows - (r.unfollows || 0) : null);
-      current = net == null ? current : current - net;
+      // Prefer follows − unfollows: Meta's follower_count insight counts followers gained, not net change.
+      const net = r.new_follows != null ? r.new_follows - (r.unfollows || 0) : r.net_change;
+      current = net == null ? current : Math.max(0, current - net);
     }
   }
   return rows;

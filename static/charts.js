@@ -112,7 +112,7 @@ const Charts = (() => {
     if (estimatedKey && rows.some((r) => r[estimatedKey])) {
       const n = document.createElement("p");
       n.className = "hint";
-      n.textContent = "* Earlier days are estimated by working back from today's count using Instagram's daily net change.";
+      n.textContent = "* Earlier days are estimated by working back from today's count using daily follows minus unfollows.";
       container.appendChild(n);
     }
   }
