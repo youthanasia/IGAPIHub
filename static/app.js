@@ -142,7 +142,8 @@ $("#upload-form").addEventListener("submit", async (e) => {
   try {
     const r = await api("/api/snapshots", { method: "POST", body: fd });
     msg.className = "msg ok";
-    msg.textContent = `Imported ${r.followers} followers and ${r.following} following.` +
+    msg.textContent = `Imported ${r.followers} followers and ${r.following} following ` +
+      `(follow dates found for ${r.following_with_dates} of ${r.following}).` +
       (r.outreach_updated ? ` Updated ${r.outreach_updated} outreach statuses.` : "");
     e.target.reset();
     await Promise.all([loadSnapshots(), loadOutreach()]);

@@ -129,6 +129,7 @@ async def upload_snapshot(file: UploadFile = File(...), label: str = Form("")):
         "followers": len(parsed.followers),
         "following": len(parsed.following),
         "outreach_updated": updated,
+        "following_with_dates": sum(1 for t in parsed.following.values() if t),
     }
 
 
