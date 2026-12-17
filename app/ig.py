@@ -188,7 +188,15 @@ async def _debug_token(http: httpx.AsyncClient, token: str) -> tuple[dict, str |
                 "input_token": token, "access_token": f"{config.IG_APP_ID}|{config.IG_APP_SECRET}"})), None
         except IGError as exc:
             app_error = str(exc)
-    return _raise_for(await http.get(url, params={"input_token": token, "access_token": token})), app_error
+    try:
+        return _raise_for(await http.get(url, params={"input_token": token, "access_token": token})), app_error
+    except IGError as exc:
+        if app_error:
+            raise IGError(f"{exc}. The app credentials in .env were also rejected: {app_error}. "
+                          "Use the App ID and App secret from App settings → Basic in the Meta app, then restart.") from exc
+        if not (config.IG_APP_ID and config.IG_APP_SECRET):
+            raise IGError(f"{exc}. Add IG_APP_ID and IG_APP_SECRET (App settings → Basic) to .env and restart.") from exc
+        raise
 
 
 async def _exchange(http: httpx.AsyncClient, host: str, token: str) -> tuple[str, int | None] | None:
