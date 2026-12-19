@@ -78,6 +78,7 @@ function resultsHtml(r) {
       <option value="auto" ${!p.manual ? "selected" : ""}>Automatic${p.auto_arm != null ? ` (${esc(arms[p.auto_arm].label)})` : " (none)"}</option>
       ${arms.map((a, i) => `<option value="${i}" ${p.manual && p.arm === i ? "selected" : ""}>${esc(a.label)}</option>`).join("")}
       <option value="-1" ${p.manual && p.arm === -1 ? "selected" : ""}>Leave out</option></select>`;
+  const waiting = (arm) => r.posts.filter((p) => p.arm === arm && p.state === "waiting").length;
   const STATE = { counted: "counted", waiting: "waiting for 24h", outside: "not in a test slot", missed: "no 24h figure", "left out": "left out" };
   return `${nextHtml}
     <p class="${verdictClass}" style="margin-top:0">${esc(r.verdict.text)}</p>
@@ -85,7 +86,7 @@ function resultsHtml(r) {
       <th class="num">Expected reach after 24h</th><th class="num">Likely range</th><th style="width:30%"></th></tr></thead><tbody>
       ${arms.map((a) => `<tr><td>${a.arm === best ? "<b>" : ""}${esc(a.label)}${a.arm === best ? "</b>" : ""}
         ${r.kind === "hashtags" ? `<div class="hint" style="margin:0">${r.config.arms[a.arm].tags.map(esc).join(" ") || "no hashtags"}</div>` : ""}</td>
-        <td class="num">${a.posts}</td><td class="num">${n(a.expected)}</td>
+        <td class="num">${a.posts}${waiting(a.arm) ? ` <span class="hint" title="Posted, but its 24-hour reach isn't in yet">+ ${waiting(a.arm)} waiting</span>` : ""}</td><td class="num">${n(a.expected)}</td>
         <td class="num">${a.low == null ? "—" : `${n(a.low)}–${n(a.high)}`}</td><td>${range(a)}</td></tr>`).join("")}
     </tbody></table>
     <p class="hint">Expected reach is the typical 24-hour reach for that ${r.kind === "time" ? "slot" : "set"} (geometric mean, so one viral reel can't decide it).
