@@ -22,8 +22,9 @@ def _utcnow() -> datetime:
 
 
 def _day_from_end_time(end_time: str) -> str:
-    """Insights 'day' values carry the END of the day; step back to the day they describe."""
-    return (datetime.fromisoformat(end_time.replace("+0000", "+00:00")) - timedelta(days=1)).date().isoformat()
+    """The date in end_time is the day the value describes: don't step back a day. Checked against
+    follows_and_unfollows and the follow dates in an export (Dec 2026)."""
+    return datetime.fromisoformat(end_time.replace("+0000", "+00:00")).date().isoformat()
 
 
 def _upsert_day(conn, day: str, **cols) -> None:

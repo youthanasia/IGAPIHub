@@ -211,6 +211,22 @@ def analysis(snapshot: int | None = None):
             if f_o.keys() != F.keys() or g_o.keys() != G.keys():
                 F_old, G_old = f_o, g_o
                 break
+        # Everyone you followed first, from every export so far: {(username, followed at): followed back}.
+        # The latest export alone leaves out accounts you've since unfollowed, mostly ones that never
+        # followed back, which made older weeks look far better than they were.
+        followed: dict[tuple[str, int], bool] = {}
+        they_were_first: set[tuple[str, int]] = set()
+        for s_ in snaps:
+            if s_["taken_at"] > taken:
+                continue
+            f_s = members(s_["id"], "follower")
+            for u, gt in members(s_["id"], "following").items():
+                if not gt:
+                    continue
+                if f_s.get(u) and f_s[u] < gt:
+                    they_were_first.add((u, gt))
+                else:
+                    followed[u, gt] = followed.get((u, gt), False) or u in f_s
 
     dated = sum(1 for t in F.values() if t) + sum(1 for t in G.values() if t)
     if not dated:
@@ -233,19 +249,14 @@ def analysis(snapshot: int | None = None):
         return (d - timedelta(days=d.weekday())).isoformat()
 
     cohorts: dict[str, list[int]] = {}
-    no_follow_back = []
-    for u, gt in G.items():
-        if not gt:
-            continue
-        ft = F.get(u)
-        if ft is not None and ft and ft < gt:
+    for (u, gt), back in followed.items():
+        if (u, gt) in they_were_first:
             continue  # they followed first: not outreach
         c = cohorts.setdefault(week_start(gt), [0, 0])
         c[0] += 1
-        if ft is not None:
-            c[1] += 1
-        else:
-            no_follow_back.append({"username": u, "since": gt, "hours": round((now - gt) / 3600, 1)})
+        c[1] += back
+    no_follow_back = [{"username": u, "since": gt, "hours": round((now - gt) / 3600, 1)}
+                      for u, gt in G.items() if gt and u not in F]
     new_per_week: dict[str, int] = {}
     for t in F.values():
         if t:

@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS account_daily (
     media_count INTEGER,
     new_follows INTEGER,                -- follows that day (insights)
     unfollows   INTEGER,                -- unfollows that day (insights)
-    net_change  INTEGER,                -- follower_count insight (daily net)
+    net_change  INTEGER,                -- follower_count insight (followers gained, despite the name)
     reach       INTEGER,
     views       INTEGER,
     updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
@@ -186,6 +186,21 @@ MIGRATIONS = [
 ]
 
 
+def _shift_insight_days(conn) -> None:
+    """One-off repair: reach and net_change used to be saved one day early. Move them a day later."""
+    conn.execute("BEGIN IMMEDIATE")
+    if conn.execute("SELECT 1 FROM settings WHERE key = 'insight_days_shifted'").fetchone():
+        return
+    rows = conn.execute("SELECT day, net_change, reach FROM account_daily "
+                        "WHERE net_change IS NOT NULL OR reach IS NOT NULL").fetchall()
+    conn.execute("UPDATE account_daily SET net_change = NULL, reach = NULL")
+    conn.executemany(
+        "INSERT INTO account_daily (day, net_change, reach) VALUES (date(?, '+1 day'), ?, ?) "
+        "ON CONFLICT(day) DO UPDATE SET net_change = excluded.net_change, reach = excluded.reach",
+        [(r["day"], r["net_change"], r["reach"]) for r in rows])
+    conn.execute("INSERT INTO settings (key, value) VALUES ('insight_days_shifted', '1')")
+
+
 def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with connect() as conn:
@@ -194,6 +209,8 @@ def init_db() -> None:
             have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
             if column not in have:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        conn.commit()
+        _shift_insight_days(conn)
 
 
 @contextmanager

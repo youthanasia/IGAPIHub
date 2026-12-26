@@ -19,8 +19,8 @@ http://localhost:8000. Overview of code and tabs: README.md. Meta setup: docs/ME
   (`api_cache`, `media_cache`, `account_lookup`). Refresh buttons bypass. Replying/hiding/deleting
   clears the comment cache; publishing clears the post list.
 - Tasks #990–#997 (Dec 2026): unfollow list, trial tracker, audience, best time, hashtags, saved
-  replies, weekly summary, export reminder. Audience (`follower_demographics`) is untested on the
-  real account; it retries with `timeframe=this_month` if the plain call is rejected.
+  replies, weekly summary, export reminder. Audience (`follower_demographics`) works on
+  the real account (it retries with `timeframe=this_month` if the plain call is rejected).
 
 - Experiments (#998–#1000): app/experiments.py scores reels on reach at 24h (media_snapshots), compares
   arms on log reach with a pooled t-interval. Hashtag search (`ig_hashtag_search`, top/recent_media) and
@@ -42,20 +42,22 @@ http://localhost:8000. Overview of code and tabs: README.md. Meta setup: docs/ME
 - The app (Unified login) has two configurations; the selected one (…8282) includes
   `instagram_manage_insights`. Permissions page shows `instagram_business_*` as "Ready for testing".
 
-## Current status / open problem (task #989)
+- Insights time series (`follower_count`, `reach`): the date in `end_time` IS the day described; don't
+  subtract a day. `follower_count` is followers gained that day, not net change. Rows saved before
+  26 Dec 2026 were a day early; `init_db` shifts them once (setting `insight_days_shifted`).
+- `follows_and_unfollows`: FOLLOWER = followed you, NON_FOLLOWER = unfollowed you. Daily follows match
+  the export's follow dates by UTC day.
+- An export only lists accounts you follow now, so follow-back rates from one export read too high once
+  non-followers are unfollowed. `/api/analysis` combines every export up to the chosen one. Accounts
+  followed and unfollowed between two exports, or unfollowed before the first (17 Dec 2026), are missing.
 
-Working: connection, follower count (710), media list (24 reels), likes/comment counts.
+## Current status (26 Dec 2026)
 
-**Open:** every insights call returns `(#10) Application does not have permission for this action`,
-even after regenerating the token. Unknown whether the token actually carries the insights scope:
-- Settings → token info calls `debug_token`. Self-debug fails ("#100 must provide an app access
-  token…"), and the app credentials in `.env` are rejected ("Error validating application. Cannot
-  get application info") — `IG_APP_ID`/`IG_APP_SECRET` are probably the Instagram app ID/secret
-  rather than App settings → Basic App ID/secret. Fix `.env` first, restart, re-save the token.
-- Then: if scopes lack insights → get a token via the configuration's login URL instead of the
-  "Generate token" button. If scopes include insights → check business portfolio asset access
-  (Business settings → Instagram accounts / System users → insights permission for the account).
+Working on the real account: connection, insights (account and per reel), audience, reading comments,
+token info. The `(#10)` insights permission error (task #989) is gone: `debug_token` works and the token
+has `instagram_manage_insights`. If #10 comes back, check the scopes in Settings → token info first; the
+app credentials in `.env` must be App settings → Basic App ID/secret for that to work.
 
-Untested against the real account so far: comments tab, publishing (do a deliberate test post
-with John's agreement), trial reels (`trial_params` graduation_strategy — unverified param),
-follows/unfollows breakdown mapping (FOLLOWER vs NON_FOLLOWER).
+Not yet confirmed on the real account: publishing (do a deliberate test post with John's agreement),
+trial reels (`trial_params` graduation_strategy, unverified param), hashtag search, business-discovery
+page posts.
