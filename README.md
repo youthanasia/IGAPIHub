@@ -26,7 +26,7 @@ The first run sets everything up and opens http://localhost:8000. After that, ju
 | **Comments** | Inbox of comments needing a reply; reply (with saved replies), hide, delete, mark done | Yes |
 | **Publish** | Post now or schedule images, carousels, reels, stories, and trial reels | Yes |
 | **Follower changes** | Upload Instagram data exports to see who unfollowed, who's new, and an outreach analysis (follow-back rate and speed); reminds you when the last export is a week old | No |
-| **Not following back** | A daily unfollow list (Done / Keep), plus every account you follow that doesn't follow you, with follow dates and follower counts | No |
+| **Not following back** | A daily unfollow list (Done / Keep; Done ones come back if a later export shows you still follow them), plus every account you follow that doesn't follow you, with follow dates and follower counts | No |
 | **True fans** | Accounts that follow you that you don't follow back | No |
 | **Outreach** | Log accounts you engage with; statuses update from each export | No |
 | **Settings** | Connect, refresh or disconnect the access token | |

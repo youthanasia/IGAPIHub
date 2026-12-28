@@ -201,10 +201,14 @@ function renderUnfollow() {
     return;
   }
   $("#uf-count").textContent = `${u.done_today} of ${u.items.length} done today · ${u.left_after_today} more after today · ${u.done_total} done in total`
+    + (u.returned ? ` · ${u.returned} back on the list, still followed after Done` : "")
     + (u.waiting ? ` · ${u.waiting} followed too close to the export to judge` : "");
   const followers = (r) => r.personal ? '<span class="hint">personal</span>' : r.followers == null ? "—" : r.followers.toLocaleString();
+  const doneBefore = (r) => !r.done_before ? "" : r.followed_again
+    ? ` <span class="tag" title="You marked this Done on ${esc(r.done_before)} and followed them again later">followed again</span>`
+    : ` <span class="tag warn" title="You marked this Done on ${esc(r.done_before)}, but your latest export shows you still follow them">still followed</span>`;
   $("#uf-table tbody").innerHTML = u.items.map((r) => `<tr class="${r.status === "done" ? "done" : ""}" data-uf="${esc(r.username)}" data-fm="${esc(r.username)}">
-    <td>${userLink(r.username)}${(r.followers || 0) >= 10000 ? ' <span class="tag warn">big page</span>' : ""}</td>
+    <td>${userLink(r.username)}${(r.followers || 0) >= 10000 ? ' <span class="tag warn">big page</span>' : ""}${doneBefore(r)}</td>
     <td>${fmtDay(r.since)}</td><td class="num">${followers(r)}</td><td>${esc(r.name || "")}</td>
     <td class="row small" style="justify-content:flex-end">${r.status === "done"
       ? '<button data-uf-act="undo">Undo</button>'

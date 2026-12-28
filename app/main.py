@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 from contextlib import asynccontextmanager, suppress
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -112,6 +113,18 @@ def _grace_cutoff(snap) -> float:
     """Only follows before this count as 'not followed back': 3 days before the export, and 2+ days ago."""
     now = datetime.now(timezone.utc).timestamp()
     return min(now - 48 * 3600, _export_ts(snap) - GRACE_DAYS * 86400)
+
+
+def _export_day(snap) -> str:
+    """The day the export was made. taken_at is when it was uploaded, which can be days later, so
+    use the date in Instagram's file name (instagram-<user>-2026-12-28-xxxx.zip) when it's earlier."""
+    days = [snap["taken_at"][:10]]
+    for text in re.findall(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)", snap["label"] or ""):
+        try:
+            days.append(date.fromisoformat(text).isoformat())
+        except ValueError:
+            pass
+    return min(days)
 
 
 def _freshness(conn, snap) -> dict:
@@ -446,7 +459,8 @@ def _unfollows_per_day() -> int:
 def unfollow_list():
     """Today's batch from 'not following you back': big accounts first, then the ones you followed
     longest ago. Leaves out follows from the 3 days before the export (no time to follow back yet)
-    and accounts marked 'follows me'. Done ones stay ticked for the day, then drop out."""
+    and accounts marked 'follows me'. Done ones stay ticked for the day, then drop out, but come back
+    if an export made on a later day shows you still follow them."""
     today = date.today().isoformat()
     per_day = _unfollows_per_day()
     with connect() as conn:
@@ -459,15 +473,26 @@ def unfollow_list():
         marks = {r["username"]: dict(r) for r in conn.execute("SELECT * FROM unfollow_list")}
         lookups = {r["username"]: dict(r) for r in conn.execute("SELECT * FROM account_lookup")}
         freshness = _freshness(conn, snap)
+        export_day = _export_day(snap)
     cutoff = freshness["grace_cutoff"]
     not_back = [u for u in following if u not in followers]
     candidates = [u for u in not_back if not following[u] or following[u] <= cutoff]
+
+    # Ticked done on a day before the export was made, yet still followed in it: suggest again.
+    # A tick on the export's own day may have come after it, so that one waits for the next export.
+    returned = {u: marks.pop(u)["marked_on"] for u in candidates
+                if u in marks and marks[u]["status"] == "done" and marks[u]["marked_on"] < export_day}
+
+    def followed_again(u):
+        since = following.get(u)
+        return bool(since) and date.fromtimestamp(since).isoformat() > returned[u]
 
     def row(u):
         lk = lookups.get(u) or {}
         return {"username": u, "since": following.get(u), "followers": lk.get("followers"),
                 "name": lk.get("name"), "personal": lk.get("status") == "personal",
-                "status": (marks.get(u) or {}).get("status")}
+                "status": (marks.get(u) or {}).get("status"),
+                "done_before": returned.get(u), "followed_again": u in returned and followed_again(u)}
 
     def priority(u):
         f = (lookups.get(u) or {}).get("followers") or 0
@@ -483,6 +508,7 @@ def unfollow_list():
         "items": [row(u) for u in batch],
         "left_after_today": max(0, len(open_) - max(0, per_day - len(done_today))),
         "done_total": sum(1 for m in marks.values() if m["status"] == "done"),
+        "returned": len(returned),                    # ticked done, but the export shows you still follow them
         "waiting": len(not_back) - len(candidates),   # followed too close to the export to judge
         "freshness": freshness,
         "kept": sorted((row(u) for u in candidates if marks.get(u, {}).get("status") == "keep"),
