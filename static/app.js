@@ -86,13 +86,38 @@ async function loadChanges() {
   }
   $("#changes").innerHTML = html;
   nfb = c.not_following_back || [];
+  nfbFresh = c.freshness || null;
+  nfbMarked = c.marked_follows_me || [];
+  renderStale();
   await Promise.all([loadLookups(), loadAnalysis(), loadUnfollow()]);
 }
 
 // ------------------------------------------- not following back (+ follower counts)
 let nfb = [];
+let nfbFresh = null;     // how old the export behind these lists is
+let nfbMarked = [];      // marked "follows me" since that export
 let lookups = {};
 const DAY = 86400;
+
+// The lists come from the last export, not live data: say so when it is getting old.
+function renderStale() {
+  const box = $("#nfb-stale"), f = nfbFresh;
+  if (!f || !f.stale) { box.hidden = true; return; }
+  const days = Math.floor(f.age_days);
+  const gained = f.gained_since > 0
+    ? ` You've gained <b>${f.gained_since} followers</b> since then (${f.export_followers} → ${f.live_followers}), and anyone you follow among them still shows here as not following back.`
+    : "";
+  box.hidden = false;
+  box.innerHTML = `These lists come from your export of ${fmtDate(f.export_at)}, <b>${days} day${days === 1 ? "" : "s"} old</b>.${gained}
+    Check a profile before unfollowing and press <b>Follows me</b> if they do, or upload a new export.`;
+}
+
+async function markFollowsMe(username, follows) {
+  await api(`/api/follows-me/${encodeURIComponent(username)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ follows }),
+  });
+  await loadChanges();
+}
 
 async function loadLookups() {
   lookups = {};
@@ -106,22 +131,37 @@ async function loadLookups() {
 function renderNfb() {
   const now = Date.now() / 1000;
   const filter = $("#nfb-filter").value, sort = $("#nfb-sort").value;
+  const cutoff = nfbFresh ? nfbFresh.grace_cutoff : now - 2 * DAY;
   const rows = nfb.map((r) => ({ ...r, ...(lookups[r.username] || {}), username: r.username })).filter((r) =>
     filter === "big" ? (r.followers || 0) >= 10000
-    : filter === "old" ? r.since && now - r.since >= 2 * DAY
-    : filter === "recent" ? r.since && now - r.since < 2 * DAY : true);
+    : filter === "old" ? r.since && r.since <= cutoff
+    : filter === "recent" ? r.since && r.since > cutoff : true);
   rows.sort((a, b) => sort === "followers" ? (b.followers ?? -1) - (a.followers ?? -1)
     : sort === "oldest" ? (a.since || Infinity) - (b.since || Infinity) : (b.since || 0) - (a.since || 0));
   const looked = nfb.filter((r) => lookups[r.username]).length;
   $("#nfb-count").textContent = `${rows.length} of ${nfb.length}` + (nfb.length ? ` · ${looked} looked up` : "");
   const fmtSince = (t) => t ? new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—";
-  $("#nfb-table tbody").innerHTML = rows.map((r) => `<tr>
+  $("#nfb-table tbody").innerHTML = rows.map((r) => `<tr data-fm="${esc(r.username)}">
     <td>${userLink(r.username)}${(r.followers || 0) >= 10000 ? ' <span class="tag warn">big page</span>' : ""}</td>
     <td>${fmtSince(r.since)}</td>
     <td class="num">${r.status === "personal" ? '<span class="hint">personal</span>' : r.followers == null ? "—" : r.followers.toLocaleString()}</td>
     <td class="num">${r.follows == null ? "—" : r.follows.toLocaleString()}</td>
-    <td>${esc(r.name || "")}</td></tr>`).join("") || `<tr><td colspan="5" class="hint">${nfb.length ? "None match this filter." : "Upload an export to see this list."}</td></tr>`;
+    <td>${esc(r.name || "")}</td>
+    <td class="row small" style="justify-content:flex-end"><button data-fm-act="on" title="They follow you: hide until the next export">Follows me</button></td></tr>`).join("")
+    || `<tr><td colspan="6" class="hint">${nfb.length ? "None match this filter." : "Upload an export to see this list."}</td></tr>`;
+  $("#nfb-marked summary").textContent = `Marked as following you (${nfbMarked.length})`;
+  $("#nfb-marked-list").innerHTML = nfbMarked.length
+    ? `<div class="chips" style="margin-top:8px">${nfbMarked.map((u) => `<span class="chip" data-fm="${esc(u)}">@${esc(u)}<button class="link x" data-fm-act="off" title="Show as not following back again">✕</button></span>`).join("")}</div>`
+    : '<p class="hint">None. Press Follows me on an account whose profile shows it follows you; the mark lasts until your next export.</p>';
 }
+
+document.addEventListener("click", async (e) => {
+  const act = e.target.dataset.fmAct;
+  if (!act) return;
+  e.target.disabled = true;
+  try { await markFollowsMe(e.target.closest("[data-fm]").dataset.fm, act === "on"); }
+  catch (err) { $("#nfb-msg").className = "msg error"; $("#nfb-msg").textContent = err.message; e.target.disabled = false; }
+});
 
 $("#nfb-filter").addEventListener("change", renderNfb);
 $("#nfb-sort").addEventListener("change", renderNfb);
@@ -160,14 +200,15 @@ function renderUnfollow() {
     $("#uf-table tbody").innerHTML = `<tr><td colspan="5" class="hint">Upload an export to get a daily list.</td></tr>`;
     return;
   }
-  $("#uf-count").textContent = `${u.done_today} of ${u.items.length} done today · ${u.left_after_today} more after today · ${u.done_total} done in total`;
+  $("#uf-count").textContent = `${u.done_today} of ${u.items.length} done today · ${u.left_after_today} more after today · ${u.done_total} done in total`
+    + (u.waiting ? ` · ${u.waiting} followed too close to the export to judge` : "");
   const followers = (r) => r.personal ? '<span class="hint">personal</span>' : r.followers == null ? "—" : r.followers.toLocaleString();
-  $("#uf-table tbody").innerHTML = u.items.map((r) => `<tr class="${r.status === "done" ? "done" : ""}" data-uf="${esc(r.username)}">
+  $("#uf-table tbody").innerHTML = u.items.map((r) => `<tr class="${r.status === "done" ? "done" : ""}" data-uf="${esc(r.username)}" data-fm="${esc(r.username)}">
     <td>${userLink(r.username)}${(r.followers || 0) >= 10000 ? ' <span class="tag warn">big page</span>' : ""}</td>
     <td>${fmtDay(r.since)}</td><td class="num">${followers(r)}</td><td>${esc(r.name || "")}</td>
     <td class="row small" style="justify-content:flex-end">${r.status === "done"
       ? '<button data-uf-act="undo">Undo</button>'
-      : '<button data-uf-act="done">Done</button><button data-uf-act="keep" title="Never suggest this account">Keep</button>'}</td></tr>`).join("")
+      : '<button data-uf-act="done">Done</button><button data-uf-act="keep" title="Never suggest this account">Keep</button><button data-fm-act="on" title="They follow you: the export is out of date. Hidden until the next export">Follows me</button>'}</td></tr>`).join("")
     || `<tr><td colspan="5" class="hint">Nothing left to unfollow. Everyone you followed 2+ days ago follows you back, or is kept.</td></tr>`;
   $("#uf-kept summary").textContent = `Kept accounts (${u.kept.length})`;
   $("#uf-kept-list").innerHTML = u.kept.length

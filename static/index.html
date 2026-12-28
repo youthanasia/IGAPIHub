@@ -77,6 +77,7 @@
 
     <!-- ======================= NOT FOLLOWING BACK ======================= -->
     <section id="tab-nfb" class="panel">
+      <div class="notice" id="nfb-stale" hidden></div>
       <div class="card" id="uf-card">
         <div class="row between">
           <h2>Today's unfollow list <span id="uf-count" class="hint"></span></h2>
@@ -84,7 +85,8 @@
         </div>
         <p class="hint">Big accounts (10k+ followers) first, since they rarely follow back, then the ones you followed longest ago.
           Click a name to open their profile, unfollow on Instagram, then press <b>Done</b>. <b>Keep</b> stops suggesting an account (friends, pages you want to follow).
-          A few dozen a day keeps you clear of Instagram's action limits. Run <b>Look up follower counts</b> below so big accounts come first.</p>
+          A few dozen a day keeps you clear of Instagram's action limits. Run <b>Look up follower counts</b> below so big accounts come first.
+          If their profile shows they follow you, press <b>Follows me</b>: the export is out of date, and it stays hidden until the next one.</p>
         <p id="uf-msg" class="msg"></p>
         <table id="uf-table"><thead><tr><th>Account</th><th>You followed</th><th class="num">Followers</th><th>Name</th><th></th></tr></thead><tbody></tbody></table>
         <details id="uf-kept" class="chart-table"><summary>Kept accounts</summary><div id="uf-kept-list"></div></details>
@@ -97,8 +99,8 @@
             <select id="nfb-filter">
               <option value="all">All</option>
               <option value="big">Big pages (10k+ followers)</option>
-              <option value="old">No follow back after 2+ days (won't follow back)</option>
-              <option value="recent">Followed in the last 2 days</option>
+              <option value="old">Had time to follow back (won't)</option>
+              <option value="recent">Followed shortly before the export (may still)</option>
             </select>
             <select id="nfb-sort">
               <option value="followers">Most followers first</option>
@@ -112,7 +114,8 @@
           (big pages almost always are); personal accounts show "personal". Almost everyone who follows back does so within a day, so anything
           older than 2 days won't. Unfollow in small batches (a few dozen a day) to avoid action blocks.</p>
         <p id="nfb-msg" class="msg"></p>
-        <table id="nfb-table"><thead><tr><th>Account</th><th>You followed</th><th class="num">Followers</th><th class="num">Following</th><th>Name</th></tr></thead><tbody></tbody></table>
+        <table id="nfb-table"><thead><tr><th>Account</th><th>You followed</th><th class="num">Followers</th><th class="num">Following</th><th>Name</th><th></th></tr></thead><tbody></tbody></table>
+        <details id="nfb-marked" class="chart-table"><summary>Marked as following you</summary><div id="nfb-marked-list"></div></details>
       </div>
     </section>
 

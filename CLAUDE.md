@@ -27,6 +27,10 @@ http://localhost:8000. Overview of code and tabs: README.md. Meta setup: docs/ME
   business-discovery page posts are untested on the real account; hashtag search may need Meta's
   Instagram Public Content Access feature. `tzdata` is required on Windows for zoneinfo.
 
+- Not-following-back comes from the last export, which lags (Instagram builds it from data a few days old).
+  `follows_me` marks hide accounts until the next export; the unfollow list skips follows from the 3 days
+  before the export (`GRACE_DAYS`); a warning shows when the export is 2+ days old.
+
 - The dashboard runs on John's other laptop (192.168.0.175). With `ALLOWED_CLIENTS=192.168.0.6` in
   its `.env`, Claude on the dev laptop (192.168.0.6) can reach it at http://192.168.0.175:8000.
   Read-only checks are fine; don't publish, delete or reply to comments without John asking.

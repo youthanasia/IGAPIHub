@@ -116,6 +116,14 @@ CREATE TABLE IF NOT EXISTS unfollow_list (
     marked_on TEXT NOT NULL                 -- YYYY-MM-DD (local day of the dashboard)
 );
 
+-- accounts you checked follow you although the export says they don't (it's out of date).
+-- A mark only counts while snapshot_id is the latest export; a newer export settles it.
+CREATE TABLE IF NOT EXISTS follows_me (
+    username    TEXT PRIMARY KEY,
+    snapshot_id INTEGER NOT NULL,
+    marked_on   TEXT NOT NULL                 -- YYYY-MM-DD
+);
+
 -- saved replies for the Comments tab
 CREATE TABLE IF NOT EXISTS reply_templates (
     id   INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -90,6 +90,47 @@ def _sync_outreach(conn) -> int:
     return changed
 
 
+def _latest_snapshot(conn):
+    return conn.execute("SELECT * FROM snapshots ORDER BY taken_at DESC, id DESC LIMIT 1").fetchone()
+
+
+def _marked_follows_me(conn, snapshot_id: int) -> set[str]:
+    """Accounts marked 'follows me' against this export (marks against older exports have lapsed)."""
+    return {r["username"] for r in conn.execute("SELECT username FROM follows_me WHERE snapshot_id = ?", (snapshot_id,))}
+
+
+STALE_AFTER_DAYS = 2
+GRACE_DAYS = 3   # follows this close to the export had too little time to be followed back
+
+
+def _export_ts(snap) -> float:
+    dt = datetime.fromisoformat(snap["taken_at"])
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def _grace_cutoff(snap) -> float:
+    """Only follows before this count as 'not followed back': 3 days before the export, and 2+ days ago."""
+    now = datetime.now(timezone.utc).timestamp()
+    return min(now - 48 * 3600, _export_ts(snap) - GRACE_DAYS * 86400)
+
+
+def _freshness(conn, snap) -> dict:
+    """How old the export is and how many followers the live API shows since then."""
+    age = (datetime.now(timezone.utc).timestamp() - _export_ts(snap)) / 86400
+    live = conn.execute("SELECT day, followers FROM account_daily WHERE followers IS NOT NULL "
+                        "ORDER BY day DESC LIMIT 1").fetchone()
+    gained = live["followers"] - snap["followers"] if live and live["day"] >= snap["taken_at"][:10] else None
+    return {
+        "export_at": snap["taken_at"],
+        "age_days": round(age, 1),
+        "stale": age >= STALE_AFTER_DAYS,
+        "export_followers": snap["followers"],
+        "live_followers": live["followers"] if live else None,
+        "gained_since": gained,
+        "grace_cutoff": int(_grace_cutoff(snap)),
+    }
+
+
 def _with_since(conn, snapshot_id: int, kind: str, usernames: set[str]) -> list[dict]:
     """Usernames with the date the relationship started (newest first), from the export."""
     since = {r["username"]: r["since"] for r in conn.execute(
@@ -160,12 +201,16 @@ def changes(older: int | None = None, newer: int | None = None):
 
         f_new = _members(conn, newer, "follower")
         g_new = _members(conn, newer, "following")
+        latest = _latest_snapshot(conn)
+        marked = _marked_follows_me(conn, newer) if newer == latest["id"] else set()
         result = {
             "snapshots": len(snaps),
             "newer": newer,
             "older": older,
-            "not_following_back": _with_since(conn, newer, "following", g_new - f_new),
+            "not_following_back": _with_since(conn, newer, "following", g_new - f_new - marked),
+            "marked_follows_me": sorted(marked & (g_new - f_new)),
             "fans": sorted(f_new - g_new),
+            "freshness": _freshness(conn, conn.execute("SELECT * FROM snapshots WHERE id = ?", (newer,)).fetchone()),
         }
         if older:
             f_old = _members(conn, older, "follower")
@@ -399,21 +444,24 @@ def _unfollows_per_day() -> int:
 
 @app.get("/api/unfollow")
 def unfollow_list():
-    """Today's batch from 'not following you back' (followed 2+ days ago): big accounts first,
-    then the ones you followed longest ago. Done ones stay ticked for the day, then drop out."""
+    """Today's batch from 'not following you back': big accounts first, then the ones you followed
+    longest ago. Leaves out follows from the 3 days before the export (no time to follow back yet)
+    and accounts marked 'follows me'. Done ones stay ticked for the day, then drop out."""
     today = date.today().isoformat()
     per_day = _unfollows_per_day()
     with connect() as conn:
-        snap = conn.execute("SELECT id FROM snapshots ORDER BY taken_at DESC, id DESC LIMIT 1").fetchone()
+        snap = _latest_snapshot(conn)
         if not snap:
             return {"available": False, "per_day": per_day}
-        followers = _members(conn, snap["id"], "follower")
+        followers = _members(conn, snap["id"], "follower") | _marked_follows_me(conn, snap["id"])
         following = {r["username"]: r["since"] for r in conn.execute(
             "SELECT username, since FROM snapshot_members WHERE snapshot_id = ? AND kind = 'following'", (snap["id"],))}
         marks = {r["username"]: dict(r) for r in conn.execute("SELECT * FROM unfollow_list")}
         lookups = {r["username"]: dict(r) for r in conn.execute("SELECT * FROM account_lookup")}
-    cutoff = datetime.now(timezone.utc).timestamp() - 48 * 3600
-    candidates = [u for u, since in following.items() if u not in followers and (not since or since <= cutoff)]
+        freshness = _freshness(conn, snap)
+    cutoff = freshness["grace_cutoff"]
+    not_back = [u for u in following if u not in followers]
+    candidates = [u for u in not_back if not following[u] or following[u] <= cutoff]
 
     def row(u):
         lk = lookups.get(u) or {}
@@ -435,6 +483,8 @@ def unfollow_list():
         "items": [row(u) for u in batch],
         "left_after_today": max(0, len(open_) - max(0, per_day - len(done_today))),
         "done_total": sum(1 for m in marks.values() if m["status"] == "done"),
+        "waiting": len(not_back) - len(candidates),   # followed too close to the export to judge
+        "freshness": freshness,
         "kept": sorted((row(u) for u in candidates if marks.get(u, {}).get("status") == "keep"),
                        key=lambda r: r["username"]),
     }
@@ -452,6 +502,27 @@ def mark_unfollow(username: str, body: UnfollowMark):
                          (username, body.status, date.today().isoformat()))
         else:
             raise HTTPException(400, "status must be done, keep or null")
+    return {"ok": True}
+
+
+class FollowsMe(BaseModel):
+    follows: bool = True
+
+
+@app.post("/api/follows-me/{username}")
+def mark_follows_me(username: str, body: FollowsMe):
+    """You checked on Instagram that this account follows you: hide it until the next export."""
+    username = username.strip().lstrip("@").lower()
+    with connect() as conn:
+        if not body.follows:
+            conn.execute("DELETE FROM follows_me WHERE username = ?", (username,))
+            return {"ok": True}
+        snap = _latest_snapshot(conn)
+        if not snap:
+            raise HTTPException(400, "Upload an export first.")
+        conn.execute("INSERT INTO follows_me (username, snapshot_id, marked_on) VALUES (?, ?, ?) "
+                     "ON CONFLICT(username) DO UPDATE SET snapshot_id = excluded.snapshot_id, marked_on = excluded.marked_on",
+                     (username, snap["id"], date.today().isoformat()))
     return {"ok": True}
 
 
